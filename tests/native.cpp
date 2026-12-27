@@ -175,6 +175,25 @@ bool TestHookLifecycle() {
     return true;
 }
 
+bool TestPresentSlots() {
+    PresentSlots slots;
+    void* original = reinterpret_cast<void*>(&TestTarget);
+    void* detour = reinterpret_cast<void*>(&TestDetour);
+    void* other = reinterpret_cast<void*>(&TestPresentSlots);
+    void* bootstrap = original;
+    void* game = original;
+    CHECK(slots.Install(&bootstrap, original, detour));
+    CHECK(slots.Install(&bootstrap, original, detour));
+    CHECK(slots.Install(&game, original, detour));
+    CHECK(bootstrap == detour && game == detour);
+    game = other; // A later overlay took ownership.
+    CHECK(!slots.Install(&game, original, detour));
+    CHECK(slots.Restore(detour));
+    CHECK(bootstrap == original && game == other);
+    CHECK(slots.Restore(detour));
+    return true;
+}
+
 bool TestCaveStateAndShutdown() {
     g_enabled = true; g_freeCamX = 1.25f; PublishCaveState();
     CHECK(g_enabledCell.load() == 1 && g_freeCamXCell.load() == 1.25f);
@@ -195,7 +214,7 @@ bool TestCaveStateAndShutdown() {
 
 int main() {
     if (!TestBuildGate() || !TestNumbers() || !TestConfigFile() || !TestPatternScanner() || !TestPatchWriter() ||
-        !TestHookLifecycle() || !TestCaveStateAndShutdown()) return 1;
+        !TestHookLifecycle() || !TestPresentSlots() || !TestCaveStateAndShutdown()) return 1;
     puts("PASS: unsupported-build gates, numeric parsing, patch ownership/quiescence, hooks, shutdown.");
     return 0;
 }

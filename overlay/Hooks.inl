@@ -1,4 +1,57 @@
 // Private unity fragment; included by AC4Tools.cpp inside its namespace.
+// DXGI can expose several swap-chain tables for the same Present entry.
+// Keep the entry itself untouched: another overlay may restore its prologue.
+// All slot changes are serialized by g_stateLock.
+class PresentSlots {
+public:
+    bool Install(void** slot, void* original, void* detour) {
+        for (std::size_t i = 0; i < count_; ++i) {
+            if (slots_[i] == slot) return *slot == detour;
+        }
+        if (count_ == _countof(slots_) || *slot != original) return false;
+        DWORD protection;
+        if (!VirtualProtect(slot, sizeof(*slot), PAGE_READWRITE, &protection)) return false;
+        const bool installed = InterlockedCompareExchangePointer(slot, detour, original) == original;
+        DWORD ignored;
+        const bool restored = VirtualProtect(slot, sizeof(*slot), protection, &ignored) != FALSE;
+        if (installed) {
+            original_ = original;
+            slots_[count_++] = slot;
+        }
+        return installed && restored;
+    }
+
+    bool Restore(void* detour) {
+        bool ok = true;
+        while (count_) {
+            void** slot = slots_[--count_];
+            if (*slot != detour) continue;
+            DWORD protection;
+            if (!VirtualProtect(slot, sizeof(*slot), PAGE_READWRITE, &protection)) {
+                ok = false;
+                continue;
+            }
+            InterlockedCompareExchangePointer(slot, original_, detour);
+            DWORD ignored;
+            if (!VirtualProtect(slot, sizeof(*slot), protection, &ignored)) ok = false;
+        }
+        return ok;
+    }
+
+private:
+    void** slots_[8]{};
+    std::size_t count_ = 0;
+    void* original_ = nullptr;
+};
+
+PresentSlots g_presentSlots;
+
+bool InstallPresentSlot(IDXGISwapChain* swapChain) {
+    void** table = *reinterpret_cast<void***>(swapChain);
+    return g_presentSlots.Install(&table[8], reinterpret_cast<void*>(g_originalPresent),
+                                 reinterpret_cast<void*>(&HookPresent));
+}
+
 LRESULT CALLBACK DummyWndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
     return DefWindowProcA(hwnd, msg, wparam, lparam);
 }
@@ -53,17 +106,7 @@ bool InstallDx11Hook() {
         DestroyWindow(hwnd); UnregisterClassA(wc.lpszClassName, wc.hInstance);
         return false;
     }
-    bool presentReady = false;
     bool resizeReady = false;
-    if (g_hooks.Create(present, &HookPresent, reinterpret_cast<void**>(&g_originalPresent)) != MH_OK) {
-        LogError("MinHook CreateHook Present failed.");
-    } else if (g_hooks.Enable(present) != MH_OK) {
-        LogError("MinHook EnableHook Present failed.");
-    } else {
-        presentReady = true;
-        Log("DX11 Present hook queued.");
-    }
-
     if (g_hooks.Create(resizeBuffers, &HookResizeBuffers, reinterpret_cast<void**>(&g_originalResizeBuffers)) != MH_OK) {
         LogWarn("MinHook CreateHook ResizeBuffers failed.");
     } else if (g_hooks.Enable(resizeBuffers) != MH_OK) {
@@ -72,6 +115,12 @@ bool InstallDx11Hook() {
         resizeReady = true;
         Log("DX11 ResizeBuffers hook queued.");
     }
+
+    // Publish the forwarding address before exposing the callback to DXGI.
+    g_originalPresent = reinterpret_cast<PresentFn>(present);
+    const bool presentReady = resizeReady && InstallPresentSlot(swapChain);
+    if (presentReady) Log("DX11 Present vtable hook installed.");
+    else if (resizeReady) LogError("DX11 Present vtable hook failed.");
 
     swapChain->Release();
     context->Release();

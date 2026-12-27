@@ -1436,6 +1436,8 @@ HRESULT __stdcall HookPresent(IDXGISwapChain* swapChain, UINT syncInterval, UINT
     return g_originalPresent(swapChain, syncInterval, flags);
 }
 
+bool InstallPresentSlot(IDXGISwapChain* swapChain);
+
 HRESULT __stdcall HookResizeBuffers(IDXGISwapChain* swapChain,
                                     UINT bufferCount,
                                     UINT width,
@@ -1443,6 +1445,10 @@ HRESULT __stdcall HookResizeBuffers(IDXGISwapChain* swapChain,
                                     DXGI_FORMAT newFormat,
                                     UINT swapChainFlags) {
     StateGuard stateGuard(g_stateLock);
+    // The game may use a different DXGI table from the bootstrap device.
+    if (!g_stopping.load() && !InstallPresentSlot(swapChain)) {
+        LogWarn("DX11 Present slot unavailable on resized swap chain; leaving it unchanged.");
+    }
     if (g_imguiReady) {
         ImGui_ImplDX11_InvalidateDeviceObjects();
         ReleaseRenderTarget();

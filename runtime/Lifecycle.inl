@@ -16,7 +16,8 @@ bool ShutdownRuntime() {
     ApplyHexBytePatches();
     g_timeScaleInterval = 10000;
     PublishCaveState();
-    const bool hooksDisabled = g_hooks.DisableAll();
+    const bool presentRestored = g_presentSlots.Restore(reinterpret_cast<void*>(&HookPresent));
+    const bool hooksDisabled = g_hooks.DisableAll() && presentRestored;
     const bool patchesRestored = g_patches.RestoreFrom();
     if (g_gameWindow && g_originalWndProc &&
         reinterpret_cast<WNDPROC>(GetWindowLongPtrA(g_gameWindow, GWLP_WNDPROC)) == WndProc) {
