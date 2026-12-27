@@ -1208,7 +1208,8 @@ void DrawMenu() {
                     ImGui::TextDisabled("%s - Blocked", kHexFeatures[i].label);
                     if (i == kHexFastShipGuns) ImGui::TextWrapped("Turn off %s first.", blocker);
                 } else if (!g_hexReady[i]) {
-                    ImGui::TextDisabled("%s - Unavailable on this build", kHexFeatures[i].label);
+                    ImGui::TextDisabled("%s - %s", kHexFeatures[i].label,
+                        i == kHexHighOdds ? "Unsupported" : "Unavailable (see log)");
                     continue;
                 } else if (kHexFeatures[i].oneShot) {
                     if (ImGui::Button(kHexFeatures[i].label)) HexAfterToggle(i);
@@ -1219,13 +1220,17 @@ void DrawMenu() {
                         HexAfterToggle(i);
                     }
                 }
-                if (i == kHexInfMoney) ImGui::InputInt("Money value", &g_hexMoneyValue);
+                auto inputAmount = [](const char* label, std::atomic<int>& amount) {
+                    int value = amount.load();
+                    if (ImGui::InputInt(label, &value) && HexValidAmount(value)) amount.store(value);
+                };
+                if (i == kHexInfMoney) inputAmount("Money value", g_hexMoneyValue);
                 if (i == kHexInfCrew) {
                     const char* names[6] = {"Metal", "Wood", "Sugar", "Cloth", "Rum", "Crew"};
                     for (int v = 0; v < 6; ++v) {
                         char label[32]{};
                         sprintf_s(label, "%s value", names[v]);
-                        ImGui::InputInt(label, &g_hexResourceValues[v]);
+                        inputAmount(label, g_hexResourceValues[v]);
                     }
                 }
                 if (i == kHexFastMovement) ImGui::SliderFloat("Move speed", &g_hexMoveSpeed, 0.1f, 5.0f);

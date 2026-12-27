@@ -60,6 +60,9 @@ static bool HexIsEnemyName(std::uintptr_t s, bool ship) {
     return false;
 }
 
+static void __cdecl HexCoordinates(HexRegs*);
+static void __cdecl HexFullSync2(HexRegs*);
+
 // Generic register-save stub: handler may modify regs/xmm0/xmm1/eflags and
 // r->resume (default = site + stolen length).
 static bool InstallHexHook(std::uintptr_t site, const std::uint8_t* original, std::size_t len,
@@ -80,7 +83,7 @@ static bool InstallHexHook(std::uintptr_t site, const std::uint8_t* original, st
         for (auto b : bytes) *p++ = b;
     };
     auto emit32 = [&](std::uint32_t v) { memcpy(p, &v, 4); p += 4; };
-    emit({0x83, 0xEC, 0x60});                    // sub esp, 96
+    emit({0x8D, 0x64, 0x24, 0xA0});              // lea esp,[esp-96] preserves incoming flags
     emit({0x89, 0x04, 0x24});                    // mov [esp], eax
     emit({0x89, 0x4C, 0x24, 0x04});              // ecx
     emit({0x89, 0x54, 0x24, 0x08});              // edx
@@ -95,19 +98,26 @@ static bool InstallHexHook(std::uintptr_t site, const std::uint8_t* original, st
     emit({0xC7, 0x44, 0x24, 0x24});              // mov [esp+36], resume
     emit32(static_cast<std::uint32_t>(site + len));
     emit({0x0F, 0x11, 0x44, 0x24, 0x28});        // movups [esp+40], xmm0
-    emit({0x0F, 0x11, 0x44, 0x24, 0x38});        // xmm1
+    emit({0x0F, 0x11, 0x4C, 0x24, 0x38});        // xmm1
     emit({0x0F, 0x11, 0x7C, 0x24, 0x48});        // xmm7
     emit({0x8B, 0x44, 0x24, 0x60});              // mov eax, [esp+96]
     emit({0x89, 0x44, 0x24, 0x58});              // retAddr at +88
     emit({0xFC});                                // cld
-    emit({0x8D, 0x04, 0x24, 0x50});              // lea eax,[esp]; push eax
+    emit({0x89, 0xE0, 0x83, 0xEC, 0x50});        // eax = HexRegs; reserve five vectors
+    for (int i = 2; i <= 6; ++i)
+        emit({0x0F, 0x11, static_cast<std::uint8_t>(0x44 + i * 8), 0x24,
+              static_cast<std::uint8_t>((i - 2) * 16)});
+    emit({0x50});                                // push HexRegs*
     emit({0xE8});                                // call handler
-    *reinterpret_cast<std::int32_t*>(p) =
-        static_cast<std::int32_t>(reinterpret_cast<std::uint8_t*>(handler) - p - 4);
-    p += 4;
+    emit32(reinterpret_cast<std::uintptr_t>(handler) - reinterpret_cast<std::uintptr_t>(p) - 4);
     emit({0x83, 0xC4, 0x04});                    // add esp, 4
+    for (int i = 2; i <= 6; ++i)
+        emit({0x0F, 0x10, static_cast<std::uint8_t>(0x44 + i * 8), 0x24,
+              static_cast<std::uint8_t>((i - 2) * 16)});
+    emit({0x83, 0xC4, 0x50});
     emit({0x0F, 0x10, 0x44, 0x24, 0x28});        // movups xmm0, [esp+40]
-    emit({0x0F, 0x10, 0x44, 0x24, 0x38});        // xmm1
+    emit({0x0F, 0x10, 0x4C, 0x24, 0x38});        // xmm1
+    emit({0x0F, 0x10, 0x7C, 0x24, 0x48});        // xmm7
     emit({0x8B, 0x44, 0x24, 0x24});              // mov eax, [esp+36] resume
     emit({0x89, 0x44, 0x24, 0x5C});              // mov [esp+92], eax
     emit({0xFF, 0x74, 0x24, 0x20});              // push [esp+32] eflags
@@ -119,8 +129,29 @@ static bool InstallHexHook(std::uintptr_t site, const std::uint8_t* original, st
     emit({0x8B, 0x74, 0x24, 0x1C});              // esi
     emit({0x8B, 0x7C, 0x24, 0x20});              // edi
     emit({0x9D});                                // popfd
-    emit({0x8D, 0x64, 0x24, 0x5C});              // lea esp, [esp+92]
-    emit({0xC3});                                // ret -> resume
+    // Replay control flow only after restoring the game's registers and stack.
+    if (handler == HexCoordinates || handler == HexFullSync2) {
+        emit({0x8D, 0x64, 0x24, 0x60});          // lea esp,[esp+96]
+        memcpy(p, original, 4);                  // movaps or cmp
+        p += 4;
+        std::uintptr_t target;
+        if (handler == HexCoordinates) {
+            std::int32_t displacement;
+            memcpy(&displacement, original + 5, 4);
+            emit({0x68});                        // original call return address
+            emit32(site + len);
+            target = site + len + displacement;
+        } else {
+            emit({0x0F, 0x85});                  // relocate short jne
+            emit32(site + len + static_cast<std::int8_t>(original[5]) -
+                   reinterpret_cast<std::uintptr_t>(p) - 4);
+            target = site + len;
+        }
+        emit({0xE9});
+        emit32(target - reinterpret_cast<std::uintptr_t>(p) - 4);
+    } else {
+        emit({0x8D, 0x64, 0x24, 0x5C, 0xC3});    // ret -> resume
+    }
     if (!WriteJump(address, cave, len)) {
         LogWarnf("Refusing %s: failed to write hook at 0x%08X.", label, static_cast<unsigned>(site));
         return false;
@@ -139,10 +170,10 @@ static std::uint8_t* HexTrampoline(const std::uint8_t* bytes, std::size_t len) {
 // ---- shared state -------------------------------------------------------
 static std::atomic<std::uintptr_t> g_hexPublished{0};
 static volatile LONG g_hexTeleportCounter = 0;
+static std::atomic<float> g_hexArmedHeight{0};
 static float g_hexSavedXYZ[4]{};
-static float g_hexMarkerX = 0, g_hexMarkerY = 0;
-static volatile LONG g_hexTimeSetPending = 0;
-static float g_hexTimeSetValue = 12.0f;
+static std::atomic<float> g_hexPendingHour{-1.0f};
+static std::atomic<int> g_hexHourDelta{0};
 static std::uint32_t g_hexBerserkDelta = 0;
 static float g_hexFastNavalValue = 5.0f;
 static std::uint8_t* g_hexRetTrampoline = nullptr;
@@ -260,7 +291,7 @@ static void __cdecl HexMoneyGetter(HexRegs* r) {
     if (HexOn(kHexInfMoney) && HexRD32(r->ecx + 4) == 1) {
         const std::uintptr_t pub = g_hexPublished.load();
         if (pub && HexRD32(pub) == r->ecx)
-            HexWR32(r->ecx + 0xC, static_cast<std::uint32_t>(g_hexMoneyValue));
+            HexWR32(r->ecx + 0xC, static_cast<std::uint32_t>(g_hexMoneyValue.load()));
     }
     r->eax = HexRD32(r->ecx + 0xC);
     r->resume = static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(g_hexRetTrampoline));
@@ -276,7 +307,7 @@ static void __cdecl HexResources(HexRegs* r) {
     for (const auto& res : kRes) {
         if (res.type == type && HexOn(res.feature) && pub &&
             HexRD32(pub + res.field) == r->ecx) {
-            HexWR32(r->ecx + 0xC, static_cast<std::uint32_t>(g_hexResourceValues[res.valueIdx]));
+            HexWR32(r->ecx + 0xC, static_cast<std::uint32_t>(g_hexResourceValues[res.valueIdx].load()));
         }
     }
     HexSetEflags(r, type == r->esi); // cmp [ecx+4], esi
@@ -309,49 +340,63 @@ static void __cdecl HexMovement(HexRegs* r) {
 static void __cdecl HexJump(HexRegs* r) {
     r->xmm0[0] = HexOn(kHexHighJump) ? g_hexJumpHeight : HexRDF(0x1E48790);
 }
+constexpr float HexShiftHour(float hour, int delta) {
+    hour += delta % 24;
+    return hour < 0 ? hour + 24 : hour >= 24 ? hour - 24 : hour;
+}
 static void __cdecl HexTimeOfDay(HexRegs* r) {
-    const bool setPending = g_hexTimeSetPending != 0;
-    if (HexOn(kHexTimeStop) || setPending) {
-        const std::uintptr_t timeObj = HexRD32(r->esi + 0xB4);
-        if (setPending && timeObj) HexWRF(timeObj, g_hexTimeSetValue);
-        InterlockedExchange(&g_hexTimeSetPending, 0);
+    const std::uintptr_t timeObj = HexRD32(r->esi + 0xB4);
+    float live;
+    if (timeObj && (g_hexPendingHour.load() >= 0 || g_hexHourDelta.load()) &&
+        SafeReadValue(timeObj, live)) {
+        const float requested = g_hexPendingHour.exchange(-1.0f);
+        const int delta = g_hexHourDelta.exchange(0);
+        HexWRF(timeObj, HexShiftHour(requested >= 0 ? requested : live, delta));
+        r->resume = 0x420055;
+        return;
+    }
+    if (HexOn(kHexTimeStop)) {
         r->resume = 0x420055; // load xmm1, then normal post-update path
         return;
     }
     using Fn = char(__fastcall*)(void*, void*);
     const char al = reinterpret_cast<Fn>(0x423B30)(
-        reinterpret_cast<void*>(HexRD32(r->esi + 0xB4)), nullptr);
+        reinterpret_cast<void*>(timeObj), nullptr);
     r->eax = (r->eax & ~0xFFu) | static_cast<std::uint8_t>(al);
     HexSetEflags(r, al == 0);
 }
-static void __cdecl HexMarkerHarvest(HexRegs* r) {
+constexpr bool HexValidMarker(float x, float y) { return x != 0 || y != 0; }
+static bool HexReadMarker(float& x, float& y) {
     const std::uintptr_t root = HexRD32(0x4DFB174);
-    if (root) {
-        float x = HexRDF(root + 0x50), y = HexRDF(root + 0x54);
-        if (x == 0 && y == 0) {
-            std::uintptr_t b = HexRD32(root + 0x88);
-            b = b ? HexRD32(b) : 0;
-            if (b) { x = HexRDF(b + 0x40); y = HexRDF(b + 0x44); }
-        }
-        if (x != 0 || y != 0) { g_hexMarkerX = x; g_hexMarkerY = y; }
+    if (!root || !HexRD8(root + 0xA9) ||
+        !SafeReadValue(root + 0x50, x) || !SafeReadValue(root + 0x54, y)) return false;
+    if (!HexValidMarker(x, y)) {
+        const auto link = HexRD32(root + 0x88);
+        const auto marker = link ? HexRD32(link) : 0;
+        if (!marker || !SafeReadValue(marker + 0x40, x) || !SafeReadValue(marker + 0x44, y))
+            return false;
     }
-    r->eax = static_cast<std::uint32_t>(root);
+    return HexValidMarker(x, y) && std::isfinite(x) && std::isfinite(y);
+}
+static void HexSetDestination(HexRegs* r, float x, float y, float height) {
+    r->xmm0[0] = x;
+    r->xmm0[1] = y;
+    r->xmm0[2] = height;
 }
 static void __cdecl HexCoordinates(HexRegs* r) {
-    // Stolen: movaps [eax+0x30], xmm0 ; call 0x512FD0 (replayed by resume).
+    if (g_hexTeleportCounter <= 0) return;
     const std::uint8_t marker = HexRD8(r->eax + 0x8C);
     const bool player = marker == 1 || marker == 0x21;
-    if (player && g_hexTeleportCounter > 0 && (g_hexMarkerX != 0 || g_hexMarkerY != 0)) {
-        r->xmm0[0] = g_hexMarkerX;
-        r->xmm0[1] = g_hexMarkerY;
-        r->xmm0[2] = g_hexTeleportHeight;
+    if (player) {
+        float x, y;
+        if (!HexReadMarker(x, y)) {
+            InterlockedExchange(&g_hexTeleportCounter, 0);
+            return;
+        }
+        HexSetDestination(r, x, y, g_hexArmedHeight.load());
         memcpy(g_hexSavedXYZ, r->xmm0, sizeof(g_hexSavedXYZ));
         InterlockedDecrement(&g_hexTeleportCounter);
-    } else if (g_hexTeleportCounter < 0) {
-        InterlockedExchange(&g_hexTeleportCounter, 0);
     }
-    // movaps [eax+0x30], xmm0 (safe write of the vector)
-    for (int i = 0; i < 4; ++i) HexWRF(r->eax + 0x30 + i * 4, r->xmm0[i]);
 }
 static void __cdecl HexCoordinates2(HexRegs* r) {
     const std::uintptr_t entity = HexRD32(r->edi + 8);
@@ -359,7 +404,8 @@ static void __cdecl HexCoordinates2(HexRegs* r) {
     const bool sync = g_hexTeleportCounter == 1 &&
                       (marker == 1 || marker == 0x21) &&
                       (g_hexSavedXYZ[0] != 0 || g_hexSavedXYZ[1] != 0);
-    if (sync) {
+    float x, y;
+    if (sync && HexReadMarker(x, y) && x == g_hexSavedXYZ[0] && y == g_hexSavedXYZ[1]) {
         memcpy(r->xmm0, g_hexSavedXYZ, sizeof(r->xmm0));
     } else {
         for (int i = 0; i < 4; ++i) r->xmm0[i] = HexRDF(r->eax + 0xD0 + i * 4);
@@ -402,12 +448,6 @@ static void __cdecl HexFastNaval2(HexRegs* r) {
     r->esi = r->ecx;
     r->ecx = HexRD32(r->esi + 0x374);
 }
-static void __cdecl HexHighOdds(HexRegs* r) {
-    // Only reached if the fallback-build AOB matched (not on user's exe).
-    // Segment semantics from spec: return success odds path unchanged apart
-    // from forcing the odds value register; keep stolen replay minimal.
-    (void)r;
-}
 // FullSync segments
 static void HexSyncFix(std::uintptr_t obj, std::uintptr_t field) {
     if (HexRD32(obj + field) == 2) {
@@ -420,7 +460,7 @@ static void __cdecl HexFullSync1(HexRegs* r) {
 }
 static void __cdecl HexFullSync2(HexRegs* r) {
     if (HexOn(kHexFullSync)) HexSyncFix(r->edi, 0x5C);
-    HexSetEflags(r, HexRD32(r->edi + 0x5C) == 1);
+    // The stub replays cmp/jne with the resulting field, including when disabled.
 }
 static void __cdecl HexFullSync3(HexRegs* r) {
     if (HexOn(kHexFullSync)) {
@@ -545,7 +585,18 @@ static void ApplyHexBytePatches() {
                 LogWarnf("Failed to write %s patch at 0x%08X.",
                          kHexFeatures[feature.feature].label, static_cast<unsigned>(site.address));
                 g_hexToggle[feature.feature] = false;
+                g_hexReady[feature.feature] = false;
                 break;
+            }
+        }
+        if (!g_hexReady[feature.feature]) {
+            for (int i = feature.siteCount - 1; i >= 0; --i) {
+                const auto& site = feature.sites[i];
+                auto* address = reinterpret_cast<void*>(site.address);
+                if (BytesMatch(address, site.enabled, site.length) &&
+                    !WriteMemory(address, site.original, site.length))
+                    LogWarnf("Failed to restore %s at 0x%08X.", kHexFeatures[feature.feature].label,
+                             static_cast<unsigned>(site.address));
             }
         }
     }
@@ -620,7 +671,6 @@ static const HexHookSite kHexTimeHooks[] = {
 static const HexHookSite kHexCoordinateHooks[] = {
     HEXHOOK(0x63C2F5, "\x0F\x29\x40\x30\xE8\xD2\x6C\xED\xFF", HexCoordinates, "hex coordinates"),
     HEXHOOK(0x7CBE6E, "\x0F\x28\x80\xD0\x00\x00\x00", HexCoordinates2, "hex coordinates sync"),
-    HEXHOOK(0x1420929, "\xA1\x74\xB1\xDF\x04", HexMarkerHarvest, "hex marker harvest"),
 };
 static const HexHookSite kHexFleetHooks[] = {
     HEXHOOK(0x1A2EC61, "\x8B\x45\x0C\x8B\x51\x08", HexFleetResources1, "hex fleet resources 1"),
@@ -657,7 +707,7 @@ static HexHookGroup g_hexNotorietyGroup{kHexNotorietyHooks, 1, false, false};
 static HexHookGroup g_hexMovementGroup{kHexMovementHooks, 1, false, false};
 static HexHookGroup g_hexJumpGroup{kHexJumpHooks, 1, false, false};
 static HexHookGroup g_hexTimeGroup{kHexTimeHooks, 1, false, false};
-static HexHookGroup g_hexCoordinateGroup{kHexCoordinateHooks, 3, false, false};
+static HexHookGroup g_hexCoordinateGroup{kHexCoordinateHooks, 2, false, false};
 static HexHookGroup g_hexFleetGroup{kHexFleetHooks, 2, false, false};
 static HexHookGroup g_hexFastNavalGroup{kHexFastNavalHooks, 2, false, false};
 static HexHookGroup g_hexFullSyncGroup{kHexFullSyncHooks, 7, false, false};
@@ -671,16 +721,30 @@ static bool HexGroupSitesMatch(const HexHookGroup& group) {
     }
     return true;
 }
+static HexHookGroup* HexGroupForFeature(int feature);
+static void HexFailGroup(HexHookGroup& group) {
+    group.failed = true;
+    for (int f = 0; f < kHexFeatureCount; ++f) {
+        const auto* dependency = HexGroupForFeature(f);
+        if (dependency == &group || (&group == &g_hexPlayerGroup &&
+            (dependency == &g_hexItemsGroup || dependency == &g_hexResourcesGroup))) {
+            g_hexReady[f] = g_hexToggle[f] = false;
+        }
+    }
+}
 static bool InstallHexGroup(HexHookGroup& group) {
     if (group.installed) return true;
     if (group.failed || !g_supportedBuild || g_stopping.load()) return false;
-    if (!HexGroupSitesMatch(group)) { group.failed = true; return false; }
+    if (!HexGroupSitesMatch(group)) { HexFailGroup(group); return false; }
+    const auto checkpoint = g_patches.checkpoint();
     for (int i = 0; i < group.siteCount; ++i) {
         const auto& site = group.sites[i];
         if (!InstallHexHook(site.address,
                             reinterpret_cast<const std::uint8_t*>(site.original),
                             site.length, site.handler, site.label)) {
-            group.failed = true;
+            if (!g_patches.RestoreFrom(checkpoint))
+                LogWarnf("Incomplete rollback after %s failed.", site.label);
+            HexFailGroup(group);
             return false;
         }
     }
@@ -705,26 +769,32 @@ static bool InstallHexShipHooks() {
     }
     if (!g_hexRetTrampoline || !g_hexShipGetterTrampoline || !g_hexFastNavalTrampoline)
         return false;
-    const bool setter = InstallHexHook(0x1225C3F, kSetter, sizeof(kSetter),
-                                       HexShipSetter, "ship godmode (hex ships)");
-    const bool getter = InstallHexHook(0x121F1A0, kGetter, sizeof(kGetter),
-                                       HexShipGetter, "hex ship health getter");
-    return setter && getter;
+    const auto checkpoint = g_patches.checkpoint();
+    if (InstallHexHook(0x1225C3F, kSetter, sizeof(kSetter), HexShipSetter, "ship godmode (hex ships)") &&
+        InstallHexHook(0x121F1A0, kGetter, sizeof(kGetter), HexShipGetter, "hex ship health getter"))
+        return true;
+    if (!g_patches.RestoreFrom(checkpoint)) LogWarn("Incomplete ship hook rollback.");
+    return false;
+}
+static bool InstallHexInventoryGroup(HexHookGroup& group) {
+    const bool shared = g_hexPlayerGroup.installed;
+    const auto checkpoint = g_patches.checkpoint();
+    if (!InstallHexGroup(g_hexPlayerGroup)) return false;
+    if (InstallHexGroup(group)) return true;
+    if (!shared) {
+        g_hexPlayerGroup.installed = false;
+        if (!g_patches.RestoreFrom(checkpoint)) {
+            LogWarn("Incomplete inventory hook rollback.");
+            HexFailGroup(g_hexPlayerGroup);
+        }
+    }
+    return false;
 }
 static bool InstallHexItemsAndPlayer() {
-    if (!InstallHexGroup(g_hexPlayerGroup)) return false;
-    if (!InstallHexGroup(g_hexItemsGroup)) return false;
+    if (!g_hexRetTrampoline || !InstallHexInventoryGroup(g_hexItemsGroup)) return false;
     g_lockConsumablesPatchReady = true;
     g_lockConsumablesInstallFailed = false;
     return true;
-}
-// HighOdds: fallback-build AOB from hex report; 0 matches on user's exe.
-static std::uint8_t* g_hexHighOddsAddress = nullptr;
-static bool ProbeHexHighOdds() {
-    static const std::uint8_t pattern[] = {0x8B,0,0,0,0,0,0x8B,0,0,0,0,0,0,0,0x03,0,0,0x08,0,0x01};
-    static const char mask[] = "x?????x??????x??x?x";
-    g_hexHighOddsAddress = FindMainModulePatternMasked(pattern, mask, sizeof(pattern));
-    return g_hexHighOddsAddress != nullptr;
 }
 // Probe all sites at startup so the UI can show availability; hooks
 // themselves install lazily on first enable.
@@ -759,7 +829,8 @@ static void ProbeHexFeatures() {
     ready(kHexUnlockCheats, g_hexUnlockCheatsGroup);
     ready(kHexInfFleetResources, g_hexFleetGroup);
     ready(kHexFastNaval, g_hexFastNavalGroup);
-    const bool items = HexGroupSitesMatch(g_hexItemsGroup) && HexGroupSitesMatch(g_hexPlayerGroup);
+    g_hexReady[kHexFastNaval] = g_hexReady[kHexFastNaval] && g_hexFastNavalTrampoline;
+    const bool items = g_hexRetTrampoline && HexGroupSitesMatch(g_hexItemsGroup) && HexGroupSitesMatch(g_hexPlayerGroup);
     for (int f = kHexInfMoney; f <= kHexInfHarpoons; ++f) g_hexReady[f] = items;
     const bool resources = HexGroupSitesMatch(g_hexResourcesGroup) &&
                            HexGroupSitesMatch(g_hexPlayerGroup);
@@ -770,9 +841,8 @@ static void ProbeHexFeatures() {
     const bool time = HexGroupSitesMatch(g_hexTimeGroup);
     g_hexReady[kHexTimeSet] = g_hexReady[kHexTimeStop] = time;
     g_hexReady[kHexTimePlus] = g_hexReady[kHexTimeMinus] = time;
-    g_hexReady[kHexHighOdds] = ProbeHexHighOdds();
-    if (!g_hexReady[kHexHighOdds])
-        LogWarn("High Naval Missions Success Odds unavailable: AOB not found on this build (fallback-build pattern).");
+    g_hexReady[kHexHighOdds] = false;
+    g_hexToggle[kHexHighOdds] = false;
     int readyCount = 0;
     int nativeCount = 0;
     for (int i = 0; i < kHexFeatureCount; ++i) {
@@ -782,34 +852,39 @@ static void ProbeHexFeatures() {
     Logf("Hex: %d available, %d unavailable, %d handled by AC4Tools.",
          readyCount, kHexFeatureCount - nativeCount - readyCount, nativeCount);
 }
-static bool HexEnsureGroupForFeature(int feature) {
+static HexHookGroup* HexGroupForFeature(int feature) {
     switch (feature) {
-        case kHexInfBerserkDuration: return InstallHexGroup(g_hexBerserkDurGroup);
+        case kHexInfBerserkDuration: return &g_hexBerserkDurGroup;
         case kHexLowEnemies: case kHexLowAnimals:
-            return InstallHexGroup(g_hexNpcGroup);
+            return &g_hexNpcGroup;
         case kHexNoNotoriety: case kHexMaxNotoriety:
-            return InstallHexGroup(g_hexNotorietyGroup);
+            return &g_hexNotorietyGroup;
         case kHexFastMovement: case kHexFreezeEveryone:
-            return InstallHexGroup(g_hexMovementGroup);
-        case kHexHighJump: return InstallHexGroup(g_hexJumpGroup);
-        case kHexTeleport:
-            return InstallHexGroup(g_hexCoordinateGroup);
-        case kHexFullSync: return InstallHexGroup(g_hexFullSyncGroup);
-        case kHexUnlockCheats: return InstallHexGroup(g_hexUnlockCheatsGroup);
-        case kHexInfFleetResources: return InstallHexGroup(g_hexFleetGroup);
-        case kHexFastNaval: return InstallHexGroup(g_hexFastNavalGroup);
+            return &g_hexMovementGroup;
+        case kHexHighJump: return &g_hexJumpGroup;
+        case kHexTeleport: return &g_hexCoordinateGroup;
+        case kHexFullSync: return &g_hexFullSyncGroup;
+        case kHexUnlockCheats: return &g_hexUnlockCheatsGroup;
+        case kHexInfFleetResources: return &g_hexFleetGroup;
+        case kHexFastNaval: return &g_hexFastNavalGroup;
         case kHexInfShipSale: case kHexInfHuntingSale:
-            return InstallHexGroup(g_hexSaleGroup);
-        case kHexInfRowboat: return InstallHexGroup(g_hexRowboatGroup);
+            return &g_hexSaleGroup;
+        case kHexInfRowboat: return &g_hexRowboatGroup;
         case kHexTimeSet: case kHexTimeStop: case kHexTimePlus: case kHexTimeMinus:
-            return InstallHexGroup(g_hexTimeGroup);
+            return &g_hexTimeGroup;
         default:
             if (feature >= kHexInfMoney && feature <= kHexInfHarpoons)
-                return InstallHexItemsAndPlayer();
+                return &g_hexItemsGroup;
             if (feature >= kHexInfMetal && feature <= kHexInfCrew)
-                return InstallHexGroup(g_hexPlayerGroup) && InstallHexGroup(g_hexResourcesGroup);
-            return true; // byte-patch / ship-hook features
+                return &g_hexResourcesGroup;
+            return nullptr;
     }
+}
+static bool HexEnsureGroupForFeature(int feature) {
+    auto* group = HexGroupForFeature(feature);
+    if (group == &g_hexItemsGroup) return InstallHexItemsAndPlayer();
+    if (group == &g_hexResourcesGroup) return InstallHexInventoryGroup(*group);
+    return !group || InstallHexGroup(*group);
 }
 static void HexAfterToggle(int feature) {
     if (feature < 0 || feature >= kHexFeatureCount) return;
@@ -823,25 +898,25 @@ static void HexAfterToggle(int feature) {
             return;
         }
         switch (feature) {
-            case kHexTeleport:
+            case kHexTeleport: {
+                float x, y;
+                if (!HexReadMarker(x, y)) {
+                    InterlockedExchange(&g_hexTeleportCounter, 0);
+                    LogWarn("Teleport cancelled: set a map marker first.");
+                    break;
+                }
+                g_hexArmedHeight.store(g_hexTeleportHeight);
                 InterlockedExchange(&g_hexTeleportCounter, 0x7F);
                 Log("Teleport to custom marker armed.");
                 break;
+            }
             case kHexTimeSet:
-                g_hexTimeSetValue = g_hexTimeOfDay;
-                InterlockedExchange(&g_hexTimeSetPending, 1);
+                g_hexHourDelta.store(0);
+                g_hexPendingHour.store(g_hexTimeOfDay);
                 break;
             case kHexTimePlus:
-                g_hexTimeOfDay += 1.0f;
-                if (g_hexTimeOfDay > 23.0f) g_hexTimeOfDay = 23.0f;
-                g_hexTimeSetValue = g_hexTimeOfDay;
-                InterlockedExchange(&g_hexTimeSetPending, 1);
-                break;
             case kHexTimeMinus:
-                g_hexTimeOfDay -= 1.0f;
-                if (g_hexTimeOfDay < 0.0f) g_hexTimeOfDay = 23.0f;
-                g_hexTimeSetValue = g_hexTimeOfDay;
-                InterlockedExchange(&g_hexTimeSetPending, 1);
+                g_hexHourDelta.fetch_add(feature == kHexTimePlus ? 1 : -1);
                 break;
             default: break;
         }
@@ -853,6 +928,8 @@ static void HexAfterToggle(int feature) {
             g_hexToggle[feature] = false;
             return;
         }
+        if (feature == kHexNoNotoriety) g_hexToggle[kHexMaxNotoriety] = false;
+        if (feature == kHexMaxNotoriety) g_hexToggle[kHexNoNotoriety] = false;
     }
     ApplyHexBytePatches();
     Logf("%s toggled %s.", kHexFeatures[feature].label, g_hexToggle[feature] ? "ON" : "OFF");
@@ -860,5 +937,6 @@ static void HexAfterToggle(int feature) {
 static void ClearHexToggles() {
     for (int i = 0; i < kHexFeatureCount; ++i) g_hexToggle[i] = false;
     InterlockedExchange(&g_hexTeleportCounter, 0);
-    InterlockedExchange(&g_hexTimeSetPending, 0);
+    g_hexPendingHour.store(-1.0f);
+    g_hexHourDelta.store(0);
 }

@@ -117,8 +117,9 @@ constexpr const char* HexBlockedBy(int feature, bool lockItems = g_lockConsumabl
 bool g_hexToggle[kHexFeatureCount]{};
 bool g_hexReady[kHexFeatureCount]{};
 // Adjustable values (hex defaults).
-int g_hexMoneyValue = 100000;
-int g_hexResourceValues[6] = {2500, 2500, 2500, 2500, 2500, 40}; // metal wood sugar cloth rum crew
+std::atomic<int> g_hexMoneyValue{100000};
+std::atomic<int> g_hexResourceValues[6]{{2500}, {2500}, {2500}, {2500}, {2500}, {40}};
+constexpr bool HexValidAmount(int value) { return value >= 0; }
 float g_hexMoveSpeed = 1.75f;
 float g_hexJumpHeight = 7.25f;
 float g_hexTimeOfDay = 12.0f;

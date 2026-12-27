@@ -32,9 +32,10 @@ Changes vs stock AC4Tools v1.08:
   low animals, set/stop/+1h/-1h time of day, full memory sync, free
   craft, unlock in-game cheats, infinite Kenway fleet resources,
   fast naval missions, infinite naval ship health, no trade requirement.
-- High Naval Missions Success Odds: AOB pattern is for the other game
-  build and does not match this exe; feature shows unavailable and
-  will only activate if the pattern is present.
+- High Naval Missions Success Odds remains visible but unsupported.
+- Set a map marker before teleporting. The +/-1h buttons use the live
+  game clock and wrap at midnight. Selecting a ship notoriety lock
+  turns the opposite lock off. Negative inventory amounts are rejected.
 - Already-existing AC4Tools features kept as-is: player/ship/ally
   godmode, stealth, breath, no reload, no fall damage, eagle vision
   sprint, kill civilians, show collectibles, freeze mission timer,

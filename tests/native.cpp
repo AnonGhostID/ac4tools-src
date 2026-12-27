@@ -143,6 +143,10 @@ bool TestPatchWriter() {
     DWORD previous = 0;
     CHECK(VirtualProtect(code, 4096, PAGE_EXECUTE_READ, &previous));
     CHECK(registry.Write(code, replacement, sizeof(replacement)));
+    const auto checkpoint = registry.checkpoint();
+    CHECK(registry.Write(code + 16, replacement, sizeof(replacement)));
+    CHECK(registry.RestoreFrom(checkpoint));
+    CHECK(!memcmp(code, replacement, sizeof(replacement)) && code[16] == 0x90);
     MEMORY_BASIC_INFORMATION info{};
     CHECK(VirtualQuery(code, &info, sizeof(info)));
     CHECK(info.Protect == PAGE_EXECUTE_READ);
@@ -179,7 +183,34 @@ bool TestHookLifecycle() {
     return true;
 }
 
+static_assert(HexShiftHour(18.0f, 1) == 19.0f);
+static_assert(HexShiftHour(23.5f, 1) == 0.5f);
+static_assert(HexShiftHour(0.5f, -1) == 23.5f);
+static_assert(HexShiftHour(23.0f, 1) == 0.0f);
+static_assert(HexShiftHour(1.5f, -26) == 23.5f);
+static_assert(!HexValidAmount(-1) && HexValidAmount(0) && HexValidAmount(100000));
+static_assert(!HexValidMarker(0, 0) && HexValidMarker(0, -12));
+
 bool TestHexPriority() {
+    HexRegs regs{};
+    regs.xmm0[3] = 1.0f;
+    for (float height : {0.0f, 120.25f, 300.0f}) {
+        HexSetDestination(&regs, 13, -17, height);
+        CHECK(regs.xmm0[0] == 13 && regs.xmm0[1] == -17);
+        CHECK(regs.xmm0[2] == height && regs.xmm0[3] == 1.0f);
+    }
+    g_hexNotorietyGroup.installed = true;
+    for (int f : {kHexNoNotoriety, kHexMaxNotoriety, kHexNoNotoriety}) {
+        g_hexReady[f] = g_hexToggle[f] = true;
+        HexAfterToggle(f);
+        CHECK(g_hexToggle[kHexNoNotoriety] == (f == kHexNoNotoriety));
+        CHECK(g_hexToggle[kHexMaxNotoriety] == (f == kHexMaxNotoriety));
+    }
+    g_hexNotorietyGroup.installed = false;
+    ClearHexToggles();
+    HexFailGroup(g_hexNotorietyGroup);
+    CHECK(!g_hexReady[kHexNoNotoriety] && !g_hexReady[kHexMaxNotoriety]);
+    g_hexNotorietyGroup.failed = false;
     for (int feature : {kHexInvulnerability, kHexInvisibility, kHexInfiniteBreath,
                         kHexNoReload, kHexNoclip, kHexStopCountdown, kHexInfAllies,
                         kHexInfAllyShips, kHexDesync}) {
