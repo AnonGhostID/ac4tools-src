@@ -1,4 +1,5 @@
 #include <windows.h>
+#include "resources/HotkeySounds.h"
 
 VS_VERSION_INFO VERSIONINFO
 FILEVERSION 1,0,8,0
@@ -27,3 +28,6 @@ BEGIN
         VALUE "Translation", 0x0409, 1200
     END
 END
+
+IDR_HOTKEY_ENABLED_WAVE WAVE "resources/hotkey-enabled.wav"
+IDR_HOTKEY_DISABLED_WAVE WAVE "resources/hotkey-disabled.wav"

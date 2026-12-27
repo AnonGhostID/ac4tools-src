@@ -10,6 +10,7 @@ void LoadConfig() {
     g_disableKeyboardInputWhenUiOpen = GetPrivateProfileIntA("System", "DisableKeyboardInputWhenUiOpen", 0, ownPath) != 0;
     g_disableControllerInputWhenUiOpen = GetPrivateProfileIntA("System", "DisableControllerInputWhenUiOpen", 0, ownPath) != 0;
     g_disableHotkeysWhileUiOpen = GetPrivateProfileIntA("System", "DisableHotkeysWhileUiOpen", 0, ownPath) != 0;
+    g_hotkeySounds = GetPrivateProfileIntA("System", "HotkeySounds", 0, ownPath) != 0;
     char windowPosValue[32]{};
     GetPrivateProfileStringA("UI", "WindowPosX", "60", windowPosValue, sizeof(windowPosValue), ownPath);
     g_menuPos.x = ParseFiniteFloat(windowPosValue, 60.0f);
@@ -83,6 +84,13 @@ void LoadConfig() {
     if (g_noclipBoostSpeed > 1000.0f) {
         g_noclipBoostSpeed = 1000.0f;
     }
+
+    char teleportHeightValue[32]{};
+    GetPrivateProfileStringA("Hex", "TeleportHeight", "120.250000", teleportHeightValue,
+                             sizeof(teleportHeightValue), ownPath);
+    g_hexTeleportHeight = ParseFiniteFloat(teleportHeightValue, 120.25f);
+    if (g_hexTeleportHeight < 0.0f) g_hexTeleportHeight = 0.0f;
+    if (g_hexTeleportHeight > 300.0f) g_hexTeleportHeight = 300.0f;
 
     char keyValue[32]{};
     GetPrivateProfileStringA("Hotkeys", "MenuOpen", "66", keyValue, sizeof(keyValue), ownPath);

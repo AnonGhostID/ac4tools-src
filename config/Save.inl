@@ -10,6 +10,7 @@ void SaveConfig() {
     WritePrivateProfileStringA("System", "DisableKeyboardInputWhenUiOpen", g_disableKeyboardInputWhenUiOpen ? "1" : "0", path);
     WritePrivateProfileStringA("System", "DisableControllerInputWhenUiOpen", g_disableControllerInputWhenUiOpen ? "1" : "0", path);
     WritePrivateProfileStringA("System", "DisableHotkeysWhileUiOpen", g_disableHotkeysWhileUiOpen ? "1" : "0", path);
+    WritePrivateProfileStringA("System", "HotkeySounds", g_hotkeySounds ? "1" : "0", path);
     sprintf_s(value, "%.0f", g_menuPos.x);
     WritePrivateProfileStringA("UI", "WindowPosX", value, path);
     sprintf_s(value, "%.0f", g_menuPos.y);
@@ -30,6 +31,8 @@ void SaveConfig() {
     WritePrivateProfileStringA("Noclip", "Speed", value, path);
     sprintf_s(value, "%.6f", g_noclipBoostSpeed);
     WritePrivateProfileStringA("Noclip", "BoostSpeed", value, path);
+    sprintf_s(value, "%.6f", g_hexTeleportHeight);
+    WritePrivateProfileStringA("Hex", "TeleportHeight", value, path);
     sprintf_s(value, "%d", g_menuHotkey);
     WritePrivateProfileStringA("Hotkeys", "MenuOpen", value, path);
     sprintf_s(value, "%d", g_menuGamepadHotkey);

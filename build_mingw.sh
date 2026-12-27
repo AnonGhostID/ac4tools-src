@@ -5,9 +5,9 @@ cd "$(dirname "$0")"
 CXX="${CXX:-i686-w64-mingw32-g++}"
 WINDRES="${WINDRES:-i686-w64-mingw32-windres}"
 mkdir -p bin obj
-"$WINDRES" -O coff -o obj/AC4Tools.res.o AC4Tools.rc || true
-RES=""
-[ -f obj/AC4Tools.res.o ] && RES="obj/AC4Tools.res.o"
+"$WINDRES" -O coff -o obj/AC4Tools.res.o AC4Tools.rc
+RES="obj/AC4Tools.res.o"
+test -f "$RES"
 "$CXX" -O2 -shared -std=c++17 -fpermissive -static-libgcc -static-libstdc++ \
   -Ithird_party/imgui -Ithird_party/minhook/include -Ithird_party/minhook/src \
   -o bin/AC4Tools.asi \
@@ -20,5 +20,5 @@ RES=""
   third_party/minhook/src/trampoline.c third_party/minhook/src/hde/hde32.c \
   $RES \
   -luser32 -lgdi32 -ld3d11 -ldxgi -ldinput8 -ldxguid -ladvapi32 \
-  -ld3dcompiler -ldwmapi -lxinput
+  -ld3dcompiler -ldwmapi -lxinput -lwinmm
 echo "Built bin/AC4Tools.asi"

@@ -39,6 +39,7 @@ bool g_disableMouseInputWhenUiOpen = false;
 bool g_disableKeyboardInputWhenUiOpen = false;
 bool g_disableControllerInputWhenUiOpen = false;
 bool g_disableHotkeysWhileUiOpen = false;
+bool g_hotkeySounds = false;
 alignas(4) volatile LONG g_timeIntervalHits = 0;
 alignas(4) volatile LONG g_playerHealthHits = 0;
 alignas(4) volatile LONG g_infiniteBreathHits = 0;

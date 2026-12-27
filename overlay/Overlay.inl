@@ -1235,7 +1235,10 @@ void DrawMenu() {
                 }
                 if (i == kHexFastMovement) ImGui::SliderFloat("Move speed", &g_hexMoveSpeed, 0.1f, 5.0f);
                 if (i == kHexHighJump) ImGui::SliderFloat("Jump height", &g_hexJumpHeight, 0.1f, 20.0f);
-                if (i == kHexTeleport) ImGui::SliderFloat("Teleport height", &g_hexTeleportHeight, 0.0f, 300.0f);
+                if (i == kHexTeleport) {
+                    ImGui::SliderFloat("Teleport height", &g_hexTeleportHeight, 0.0f, 300.0f);
+                    if (ImGui::IsItemDeactivatedAfterEdit()) SaveConfig();
+                }
                 if (i == kHexTimeSet) ImGui::SliderFloat("Time of day", &g_hexTimeOfDay, 0.0f, 23.99f);
             }
             ImGui::EndTabItem();
@@ -1298,6 +1301,16 @@ void DrawMenu() {
                 ImGui::SetTooltip(
                     "Stops AC4Tools feature hotkeys from firing while the AC4Tools UI is open.\n"
                     "The menu open/close hotkey still works so you can always close the UI.");
+            }
+            if (ImGui::Checkbox("Hotkey Sounds", &g_hotkeySounds)) {
+                SaveConfig();
+                Log(g_hotkeySounds ? "Hotkey Sounds enabled." :
+                                     "Hotkey Sounds disabled.");
+            }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip(
+                    "Plays a sound when a feature hotkey turns a feature on or off.\n"
+                    "This does not play sounds for menu or one-shot hotkeys.");
             }
             ImGui::Separator();
 

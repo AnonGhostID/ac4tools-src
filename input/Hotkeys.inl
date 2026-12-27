@@ -302,6 +302,7 @@ void ToggleActionFromHotkey(int actionIndex) {
         }
         return;
     }
+    const bool wasEnabled = *action.value;
     *action.value = !*action.value;
     if (action.afterToggle) {
         action.afterToggle();
@@ -310,6 +311,9 @@ void ToggleActionFromHotkey(int actionIndex) {
          action.label,
          *action.value ? "ON" : "OFF",
          HotkeyName(action.hotkey));
+    if (g_hotkeySounds && *action.value != wasEnabled) {
+        PlayHotkeyToggleSound(*action.value);
+    }
 }
 
 void TriggerActionFromGamepadHotkey(int actionIndex) {
@@ -327,6 +331,7 @@ void TriggerActionFromGamepadHotkey(int actionIndex) {
         }
         return;
     }
+    const bool wasEnabled = *action.value;
     *action.value = !*action.value;
     if (action.afterToggle) {
         action.afterToggle();
@@ -335,6 +340,9 @@ void TriggerActionFromGamepadHotkey(int actionIndex) {
          action.label,
          *action.value ? "ON" : "OFF",
          GamepadButtonName(action.gamepadHotkey));
+    if (g_hotkeySounds && *action.value != wasEnabled) {
+        PlayHotkeyToggleSound(*action.value);
+    }
 }
 
 void ProcessHotkeys() {

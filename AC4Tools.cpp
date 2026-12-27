@@ -7,6 +7,7 @@
 #include <dxgi.h>
 #include <wincrypt.h>
 #include <xinput.h>
+#include <mmsystem.h>
 
 #include <cstdint>
 #include <cstddef>
@@ -25,6 +26,7 @@
 #include "config/Numeric.h"
 #include "game_addresses/BuildPolicy.h"
 #include "game_addresses/PatternScan.h"
+#include "resources/HotkeySounds.h"
 
 #include "MinHook.h"
 #include "imgui.h"
@@ -36,6 +38,9 @@
 #pragma comment(lib, "dxguid.lib")
 #pragma comment(lib, "dxgi.lib")
 #pragma comment(lib, "advapi32.lib")
+#ifdef _MSC_VER
+#pragma comment(lib, "winmm.lib")
+#endif
 
 
 extern "C" IMAGE_DOS_HEADER __ImageBase;
@@ -52,6 +57,14 @@ std::atomic<bool> g_stopped{false};
 bool g_finishingGameState = false; // Protected by g_stateLock; shutdown-only game calls.
 bool g_supportedBuild = false; // Set once, before installing any callbacks.
 void PublishCaveState();
+
+static void PlayHotkeyToggleSound(bool enabled)
+{
+    PlaySoundW(
+        MAKEINTRESOURCEW(enabled ? IDR_HOTKEY_ENABLED_WAVE : IDR_HOTKEY_DISABLED_WAVE),
+        reinterpret_cast<HMODULE>(&__ImageBase),
+        SND_RESOURCE | SND_ASYNC | SND_NODEFAULT);
+}
 
 
 #include "game_addresses/SupportedBuild.h"
