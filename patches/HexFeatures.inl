@@ -62,6 +62,7 @@ static bool HexIsEnemyName(std::uintptr_t s, bool ship) {
 
 static void __cdecl HexCoordinates(HexRegs*);
 static void __cdecl HexFullSync2(HexRegs*);
+static void __cdecl HexNpcHealth(HexRegs*);
 
 // Generic register-save stub: handler may modify regs/xmm0/xmm1/eflags and
 // r->resume (default = site + stolen length).
@@ -150,6 +151,7 @@ static bool InstallHexHook(std::uintptr_t site, const std::uint8_t* original, st
         emit({0xE9});
         emit32(target - reinterpret_cast<std::uintptr_t>(p) - 4);
     } else {
+        if (handler == HexNpcHealth) emit({0x85, 0xC0}); // test eax,eax before jns
         emit({0x8D, 0x64, 0x24, 0x5C, 0xC3});    // ret -> resume
     }
     if (!WriteJump(address, cave, len)) {
@@ -174,7 +176,6 @@ static std::atomic<float> g_hexArmedHeight{0};
 static float g_hexSavedXYZ[4]{};
 static std::atomic<float> g_hexPendingHour{-1.0f};
 static std::atomic<int> g_hexHourDelta{0};
-static std::uint32_t g_hexBerserkDelta = 0;
 static float g_hexFastNavalValue = 5.0f;
 static std::uint8_t* g_hexRetTrampoline = nullptr;
 static std::uint8_t* g_hexShipGetterTrampoline = nullptr;
@@ -199,11 +200,14 @@ static void __cdecl HexRowboat(HexRegs* r) {
     r->xmm0[0] = HexRDF(r->edx + 0x88);
     if (HexOn(kHexInfRowboat)) HexWRF(r->esi + 0x698, r->xmm0[0]);
 }
+constexpr bool HexShipSalePath(std::uint32_t inventory, std::uint32_t transaction,
+                              std::uint32_t dispatcher) {
+    return inventory == 0x1547EB5 && transaction == 0x1B19D1D && dispatcher == 0x15B7000;
+}
 static void __cdecl HexShipSale(HexRegs* r) {
     const std::uint32_t type = HexRD32(r->ecx + 4);
-    const bool exempt = HexOn(kHexInfShipSale) &&
-        HexRD32(r->esp + 0x38) == 0x15B7005 &&
-        type >= 0x29 && type <= 0x2D;
+    const bool exempt = HexOn(kHexInfShipSale) && type >= 0x29 && type <= 0x2D &&
+        HexShipSalePath(HexRD32(r->esp + 4), HexRD32(r->esp + 0x1C), HexRD32(r->esp + 0x38));
     if (!exempt) r->eax -= r->edx;
     HexWR32(r->ecx + 0xC, r->eax);
 }
@@ -219,19 +223,12 @@ static void __cdecl HexUnlockCheats(HexRegs* r) {
     HexSetEflags(r, r->eax == 0);
 }
 static void __cdecl HexBerserkDuration(HexRegs* r) {
-    if (HexOn(kHexInfBerserkDuration)) {
-        std::uintptr_t t = HexRD32(r->esi + 0x1C);
-        t = t ? HexRD32(t) : 0;
-        if (t) {
-            if (!g_hexBerserkDelta) g_hexBerserkDelta = HexRD32(r->esi + 8) - static_cast<std::uint32_t>(t);
-            HexWR32(r->esi + 8, static_cast<std::uint32_t>(t) + g_hexBerserkDelta);
-        }
-    } else {
-        g_hexBerserkDelta = 0;
-    }
     const std::uintptr_t eax = r->eax;
     r->ecx = HexRD32(eax);
     r->eax = HexRD32(eax + 4);
+    // Take the game's "not expired" exit without changing either half of
+    // the target's 64-bit deadline. Turning off resumes its own clock.
+    if (HexOn(kHexInfBerserkDuration)) r->resume = 0x19BD6F6;
 }
 static void __cdecl HexNpcHealth(HexRegs* r) {
     std::uint16_t ax = static_cast<std::uint16_t>(r->eax);
@@ -249,21 +246,54 @@ static void __cdecl HexNpcHealth(HexRegs* r) {
     }
     r->eax = (r->eax & ~0xFFFFu) | ax;
     HexWR16(r->esi + 0x5C, ax);
-    HexSetEflags(r, r->eax == 0);
+}
+constexpr float HexEnemyShipHealth(float incoming) {
+    return incoming > 10.0f ? 10.0f : incoming;
 }
 static void __cdecl HexShipSetter(HexRegs* r) {
     const std::uintptr_t name = HexShipName(r->esi);
     if (HexNameStarts(name, "Player")) {
         if (g_enabled && r->edx == 0) r->xmm0[0] = 100000.0f; // existing Ship Godmode semantics
     } else if (HexOn(kHexLowEnemyShips) && HexIsEnemyName(name, true)) {
-        if (HexRDF(r->esi + 0xD0) >= 10.0f) r->xmm0[0] = 10.0f;
+        r->xmm0[0] = HexEnemyShipHealth(r->xmm0[0]);
     }
     HexWRF(r->esi + 0xD0, r->xmm0[0]);
+}
+// Only undo our own write to a still-identifiable player ship.
+static SRWLOCK g_hexVisibilityLock = SRWLOCK_INIT;
+static bool g_hexHideShip = false;
+static std::uintptr_t g_hexHiddenShip = 0;
+static std::uint8_t g_hexPreviousVisibility = 0;
+static void HexRestoreVisibilityLocked() {
+    const auto ship = g_hexHiddenShip;
+    if (!ship) return;
+    g_hexHiddenShip = 0;
+    if (HexNameStarts(HexShipName(ship), "Player") && HexRD8(ship + 0x54C) == 0)
+        HexWR8(ship + 0x54C, g_hexPreviousVisibility);
+}
+static void HexSetShipInvisibility(bool enabled) {
+    AcquireSRWLockExclusive(&g_hexVisibilityLock);
+    g_hexHideShip = enabled;
+    if (!enabled) HexRestoreVisibilityLocked();
+    ReleaseSRWLockExclusive(&g_hexVisibilityLock);
+}
+static void HexHidePlayerShip(std::uintptr_t ship) {
+    AcquireSRWLockExclusive(&g_hexVisibilityLock);
+    if (g_hexHideShip) {
+        if (ship != g_hexHiddenShip) HexRestoreVisibilityLocked();
+        std::uint8_t current;
+        if (SafeReadValue(ship + 0x54C, current) && current &&
+            SafeWriteValue(ship + 0x54C, std::uint8_t{0})) {
+            g_hexPreviousVisibility = current;
+            g_hexHiddenShip = ship;
+        }
+    }
+    ReleaseSRWLockExclusive(&g_hexVisibilityLock);
 }
 static void __cdecl HexShipGetter(HexRegs* r) {
     const std::uintptr_t name = HexShipName(r->ecx);
     if (HexNameStarts(name, "Player")) {
-        HexWR8(r->ecx + 0x54C, HexOn(kHexShipInvisibility) ? 0 : 1);
+        HexHidePlayerShip(r->ecx);
         if (g_enabled) HexWRF(r->ecx + 0xD0, HexRDF(r->ecx + 0xB4));
     }
     r->resume = static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(g_hexShipGetterTrampoline));
@@ -275,9 +305,9 @@ static void __cdecl HexItemsSubtract(HexRegs* r) {
         {0x4C, kHexInfFirecrackers}, {0x4D, kHexInfSmallLead}, {0x2F, kHexInfHeavyShots},
         {0x30, kHexInfMortars}, {0x31, kHexInfFireBarrels}, {0x41, kHexInfHarpoons},
     };
-    bool keep = g_lockConsumables;
-    if (HexRD32(r->esp + 0x14) == 0x1B1A23A) keep = false; // caller guard (hex)
-    if (!keep) {
+    const bool excluded = HexRD32(r->esp + 0x14) == 0x1B1A23A;
+    bool keep = !excluded && g_lockConsumables;
+    if (!excluded && !keep) {
         const std::uint32_t type = HexRD32(r->ecx + 4);
         for (const auto& t : kTypes) {
             if (t.type == type && HexOn(t.feature)) { keep = true; break; }
@@ -437,10 +467,7 @@ static void __cdecl HexFastNaval1(HexRegs* r) {
 }
 static void __cdecl HexFastNaval2(HexRegs* r) {
     if (HexOn(kHexFastNaval)) {
-        // pop esi; mov esp, ebp; pop ebp; fld [value]; ret 8 — via trampoline
-        // that first restores the frame. Stack at hook: [ret][arg1][arg2],
-        // ebp frame with saved esi at [ebp-4] (push esi after sub esp,8).
-        r->esi = HexRD32(r->ebp - 4);
+        // The trampoline pops the game's saved ESI directly from the stack.
         r->resume = static_cast<std::uint32_t>(
             reinterpret_cast<std::uintptr_t>(g_hexFastNavalTrampoline));
         return;
@@ -535,9 +562,7 @@ static const HexByteSite kHexRowboatSites[] = {
     HEXSITE(0x1641CEE, "\xF3\x0F\x5C\xC2", "\x90\x90\x90\x90")};
 static const HexByteSite kHexFreeCraftSites[] = {
     HEXSITE(0x15228D0, "\x8B\x45\xD8", "\x31\xC0\x90"),
-    // Hex writes EB over AND's first byte (disp from other-build byte);
-    // on this exe NOP-ing the AND preserves ecx!=0, same intent.
-    HEXSITE(0x12568E0, "\x23\xC8", "\x90\x90"),
+    // Bypass the two crafting decisions, not the shared handle check at 0x12568E0.
     HEXSITE(0x1522836, "\x8B\x44\x38\x08", "\x31\xC0\x90\x90"),
     HEXSITE(0x15225AF, "\x74", "\xEB"),
     HEXSITE(0x1522964, "\x0F\x84", "\x90\xE9")};
@@ -557,7 +582,7 @@ static const HexByteFeature kHexByteFeatures[] = {
     {kHexInfSwivelAmmo, kHexSwivelSites, 1},
     {kHexFastShipGuns, kHexFastShipGunsSites, 2},
     {kHexInfRowboat, kHexRowboatSites, 1},
-    {kHexFreeCraft, kHexFreeCraftSites, 5},
+    {kHexFreeCraft, kHexFreeCraftSites, static_cast<int>(_countof(kHexFreeCraftSites))},
     {kHexInfNavalShipHealth, kHexNavalHealthSites, 1},
     {kHexNoTradeReq, kHexNoTradeSites, 5},
 };
@@ -760,12 +785,12 @@ static bool InstallHexShipHooks() {
     if (!g_hexRetTrampoline) g_hexRetTrampoline = HexTrampoline(kRetTramp, sizeof(kRetTramp));
     if (!g_hexShipGetterTrampoline)
         g_hexShipGetterTrampoline = HexTrampoline(kGetterTramp, sizeof(kGetterTramp));
-    // FastNaval trampoline: mov esp,ebp; pop ebp; fld [g_hexFastNavalValue]; ret 8
+    // Match the game epilogue: pop esi; mov esp,ebp; pop ebp; fld [value]; ret 8.
     if (!g_hexFastNavalTrampoline) {
-        std::uint8_t tramp[16] = {0x8B, 0xE5, 0x5D, 0xD9, 0x05, 0, 0, 0, 0, 0xC2, 0x08, 0x00};
-        *reinterpret_cast<std::uint32_t*>(&tramp[5]) =
-            static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(&g_hexFastNavalValue));
-        g_hexFastNavalTrampoline = HexTrampoline(tramp, 12);
+        std::uint8_t tramp[] = {0x5E, 0x8B, 0xE5, 0x5D, 0xD9, 0x05, 0, 0, 0, 0, 0xC2, 0x08, 0x00};
+        const auto value = reinterpret_cast<std::uintptr_t>(&g_hexFastNavalValue);
+        memcpy(tramp + 6, &value, sizeof(value));
+        g_hexFastNavalTrampoline = HexTrampoline(tramp, sizeof(tramp));
     }
     if (!g_hexRetTrampoline || !g_hexShipGetterTrampoline || !g_hexFastNavalTrampoline)
         return false;
@@ -930,11 +955,15 @@ static void HexAfterToggle(int feature) {
         }
         if (feature == kHexNoNotoriety) g_hexToggle[kHexMaxNotoriety] = false;
         if (feature == kHexMaxNotoriety) g_hexToggle[kHexNoNotoriety] = false;
+        if (feature == kHexInfBerserkDuration) g_hexToggle[kHexFastBerserk] = false;
+        if (feature == kHexFastBerserk) g_hexToggle[kHexInfBerserkDuration] = false;
     }
+    if (feature == kHexShipInvisibility) HexSetShipInvisibility(g_hexToggle[feature]);
     ApplyHexBytePatches();
     Logf("%s toggled %s.", kHexFeatures[feature].label, g_hexToggle[feature] ? "ON" : "OFF");
 }
 static void ClearHexToggles() {
+    HexSetShipInvisibility(false);
     for (int i = 0; i < kHexFeatureCount; ++i) g_hexToggle[i] = false;
     InterlockedExchange(&g_hexTeleportCounter, 0);
     g_hexPendingHour.store(-1.0f);

@@ -190,6 +190,82 @@ static_assert(HexShiftHour(23.0f, 1) == 0.0f);
 static_assert(HexShiftHour(1.5f, -26) == 23.5f);
 static_assert(!HexValidAmount(-1) && HexValidAmount(0) && HexValidAmount(100000));
 static_assert(!HexValidMarker(0, 0) && HexValidMarker(0, -12));
+static_assert(HexShipSalePath(0x1547EB5, 0x1B19D1D, 0x15B7000));
+static_assert(!HexShipSalePath(0x1547EB5, 0x1B19D1D, 0x15B7005));
+static_assert(!HexShipSalePath(0x1547EB5, 0x1B19DC1, 0x15B7000));
+static_assert(HexEnemyShipHealth(400) == 10 && HexEnemyShipHealth(5) == 5);
+static_assert(HexEnemyShipHealth(0) == 0 && HexEnemyShipHealth(-50) == -50);
+
+bool TestHexShipVisibility() {
+    std::uintptr_t ship[0x550 / 4]{}, model[25]{}, link[33]{}, name[3]{};
+    std::uintptr_t player = reinterpret_cast<std::uintptr_t>("Player");
+    std::uintptr_t node = reinterpret_cast<std::uintptr_t>(name);
+    name[2] = player;
+    link[32] = reinterpret_cast<std::uintptr_t>(&node);
+    std::uintptr_t parent = reinterpret_cast<std::uintptr_t>(link);
+    model[24] = reinterpret_cast<std::uintptr_t>(&parent);
+    ship[0xA4 / 4] = reinterpret_cast<std::uintptr_t>(model);
+    const auto address = reinterpret_cast<std::uintptr_t>(ship);
+    auto& visibility = ship[0x54C / 4];
+    for (unsigned initial : {0u, 1u, 3u}) {
+        visibility = initial;
+        HexHidePlayerShip(address);
+        CHECK(visibility == initial);
+        HexSetShipInvisibility(true);
+        HexHidePlayerShip(address);
+        HexHidePlayerShip(address);
+        CHECK(visibility == 0);
+        HexSetShipInvisibility(false);
+        CHECK(visibility == initial);
+    }
+    HexSetShipInvisibility(true);
+    HexHidePlayerShip(address);
+    visibility = 2;
+    ClearHexToggles();
+    CHECK(visibility == 2);
+    return true;
+}
+
+bool TestHexBerserkTimers() {
+    std::uint32_t now[2]{13, 7};
+    std::uint32_t targets[][4]{{0, 0, 42, 1}, {0, 0, 75, 9}};
+    for (bool active : {true, false}) {
+        g_hexToggle[kHexInfBerserkDuration] = active;
+        for (auto& target : targets) {
+            HexRegs r{};
+            r.eax = reinterpret_cast<std::uintptr_t>(now);
+            r.esi = reinterpret_cast<std::uintptr_t>(target);
+            r.resume = 0x19BD636;
+            HexBerserkDuration(&r);
+            CHECK(r.resume == (active ? 0x19BD6F6u : 0x19BD636u));
+            CHECK(r.ecx == 13 && r.eax == 7);
+        }
+    }
+    CHECK(targets[0][2] == 42 && targets[0][3] == 1);
+    CHECK(targets[1][2] == 75 && targets[1][3] == 9);
+    return true;
+}
+
+bool TestHexItemExclusion() {
+    std::uint32_t item[4]{0, 0x0B, 0, 12};
+    std::uint32_t stack[6]{};
+    HexRegs regs{};
+    regs.ecx = reinterpret_cast<std::uintptr_t>(item);
+    regs.esp = reinterpret_cast<std::uintptr_t>(stack);
+    regs.edx = 3;
+    for (bool native : {false, true}) {
+        g_lockConsumables = native;
+        g_hexToggle[kHexInfBullets] = !native;
+        for (bool excluded : {false, true}) {
+            stack[5] = excluded ? 0x1B1A23A : 0;
+            regs.eax = 12;
+            HexItemsSubtract(&regs);
+            CHECK(item[3] == (excluded ? 9u : 12u));
+        }
+    }
+    g_lockConsumables = false;
+    return true;
+}
 
 bool TestHexPriority() {
     HexRegs regs{};
@@ -280,7 +356,9 @@ bool TestCaveStateAndShutdown() {
 
 int main() {
     if (!TestBuildGate() || !TestNumbers() || !TestConfigFile() || !TestPatternScanner() || !TestPatchWriter() ||
-        !TestHookLifecycle() || !TestHexPriority() || !TestPresentSlots() || !TestCaveStateAndShutdown()) return 1;
+        !TestHookLifecycle() || !TestHexShipVisibility() || !TestHexBerserkTimers() ||
+        !TestHexItemExclusion() || !TestHexPriority() ||
+        !TestPresentSlots() || !TestCaveStateAndShutdown()) return 1;
     puts("PASS: unsupported-build gates, numeric parsing, patch ownership/quiescence, hooks, shutdown.");
     return 0;
 }

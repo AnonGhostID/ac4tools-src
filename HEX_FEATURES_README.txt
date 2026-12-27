@@ -36,6 +36,9 @@ Changes vs stock AC4Tools v1.08:
 - Set a map marker before teleporting. The +/-1h buttons use the live
   game clock and wrap at midnight. Selecting a ship notoriety lock
   turns the opposite lock off. Negative inventory amounts are rejected.
+- Fast Berserk and Infinite Berserk Duration are mutually exclusive.
+  Infinite Duration suppresses expiration without changing individual
+  deadlines. An overdue effect can expire as soon as you switch it off.
 - Already-existing AC4Tools features kept as-is: player/ship/ally
   godmode, stealth, breath, no reload, no fall damage, eagle vision
   sprint, kill civilians, show collectibles, freeze mission timer,
