@@ -777,6 +777,8 @@ static bool InstallHexGroup(HexHookGroup& group) {
     return true;
 }
 // Ship setter/getter replace the stock ship-godmode cave (superset).
+static constexpr std::uintptr_t kHexShipSetterAddress = 0x1225C3F;
+static constexpr std::uintptr_t kHexShipGetterAddress = 0x121F1A0;
 static bool InstallHexShipHooks() {
     static const std::uint8_t kSetter[] = {0xF3, 0x0F, 0x11, 0x86, 0xD0, 0x00, 0x00, 0x00};
     static const std::uint8_t kGetter[] = {0xD9, 0x81, 0xD0, 0x00, 0x00, 0x00};
@@ -795,8 +797,8 @@ static bool InstallHexShipHooks() {
     if (!g_hexRetTrampoline || !g_hexShipGetterTrampoline || !g_hexFastNavalTrampoline)
         return false;
     const auto checkpoint = g_patches.checkpoint();
-    if (InstallHexHook(0x1225C3F, kSetter, sizeof(kSetter), HexShipSetter, "ship godmode (hex ships)") &&
-        InstallHexHook(0x121F1A0, kGetter, sizeof(kGetter), HexShipGetter, "hex ship health getter"))
+    if (InstallHexHook(kHexShipSetterAddress, kSetter, sizeof(kSetter), HexShipSetter, "ship godmode (hex ships)") &&
+        InstallHexHook(kHexShipGetterAddress, kGetter, sizeof(kGetter), HexShipGetter, "hex ship health getter"))
         return true;
     if (!g_patches.RestoreFrom(checkpoint)) LogWarn("Incomplete ship hook rollback.");
     return false;
@@ -903,6 +905,26 @@ static HexHookGroup* HexGroupForFeature(int feature) {
             if (feature >= kHexInfMetal && feature <= kHexInfCrew)
                 return &g_hexResourcesGroup;
             return nullptr;
+    }
+}
+template <typename Visit>
+static void VisitHexPatchAddresses(int feature, Visit visit) {
+    if (feature < 0 || feature >= kHexFeatureCount) return;
+    if (HexNativeControl(feature)) return;
+    for (const auto& entry : kHexByteFeatures) {
+        if (entry.feature != feature) continue;
+        for (int i = 0; i < entry.siteCount; ++i) visit(entry.sites[i].address);
+    }
+    if (const auto* group = HexGroupForFeature(feature)) {
+        for (int i = 0; i < group->siteCount; ++i) visit(group->sites[i].address);
+        if (group == &g_hexItemsGroup || group == &g_hexResourcesGroup) {
+            for (int i = 0; i < g_hexPlayerGroup.siteCount; ++i)
+                visit(g_hexPlayerGroup.sites[i].address);
+        }
+    }
+    if (feature == kHexShipInvisibility || feature == kHexLowEnemyShips) {
+        visit(kHexShipSetterAddress);
+        visit(kHexShipGetterAddress);
     }
 }
 static bool HexEnsureGroupForFeature(int feature) {

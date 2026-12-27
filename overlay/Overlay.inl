@@ -512,11 +512,12 @@ void DrawPatchRow(const char* label, bool ready, const char* address, long hits 
 static void DrawHexStatusTable() {
     ImGui::SeparatorText("Hex Features");
     if (ImGui::BeginTable("HexStatusTable",
-                          3,
+                          4,
                           ImGuiTableFlags_BordersInnerV |
                               ImGuiTableFlags_RowBg |
                               ImGuiTableFlags_SizingStretchProp)) {
         ImGui::TableSetupColumn("Feature", ImGuiTableColumnFlags_WidthStretch, 2.0f);
+        ImGui::TableSetupColumn("Address", ImGuiTableColumnFlags_WidthFixed, 92.0f);
         ImGui::TableSetupColumn("Status", ImGuiTableColumnFlags_WidthFixed, 104.0f);
         ImGui::TableSetupColumn("Details", ImGuiTableColumnFlags_WidthStretch, 2.0f);
         ImGui::TableHeadersRow();
@@ -542,8 +543,17 @@ static void DrawHexStatusTable() {
             ImGui::TableSetColumnIndex(0);
             ImGui::TextWrapped("%s", kHexFeatures[i].label);
             ImGui::TableSetColumnIndex(1);
-            ImGui::TextUnformatted(status);
+            bool shown = false;
+            VisitHexPatchAddresses(i, [&shown](std::uintptr_t address) {
+                ImGui::Text("0x%08X", static_cast<unsigned int>(address));
+                shown = true;
+            });
+            if (!shown) {
+                ImGui::TextUnformatted("-");
+            }
             ImGui::TableSetColumnIndex(2);
+            ImGui::TextUnformatted(status);
+            ImGui::TableSetColumnIndex(3);
             if (details[0]) {
                 ImGui::TextWrapped("%s", details);
             }
