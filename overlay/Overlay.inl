@@ -509,6 +509,49 @@ void DrawPatchRow(const char* label, bool ready, const char* address, long hits 
     }
 }
 
+static void DrawHexStatusTable() {
+    ImGui::SeparatorText("Hex Features");
+    if (ImGui::BeginTable("HexStatusTable",
+                          3,
+                          ImGuiTableFlags_BordersInnerV |
+                              ImGuiTableFlags_RowBg |
+                              ImGuiTableFlags_SizingStretchProp)) {
+        ImGui::TableSetupColumn("Feature", ImGuiTableColumnFlags_WidthStretch, 2.0f);
+        ImGui::TableSetupColumn("Status", ImGuiTableColumnFlags_WidthFixed, 104.0f);
+        ImGui::TableSetupColumn("Details", ImGuiTableColumnFlags_WidthStretch, 2.0f);
+        ImGui::TableHeadersRow();
+        for (int i = 0; i < kHexFeatureCount; ++i) {
+            const char* status = nullptr;
+            const char* details = "";
+            if (const char* native = HexNativeControl(i)) {
+                status = "Redirected";
+                details = native;
+            } else if (const char* blocker = HexBlockedBy(i)) {
+                status = "Blocked";
+                details = blocker;
+            } else if (i == kHexHighOdds) {
+                status = "Unsupported";
+            } else if (!g_hexReady[i]) {
+                status = "Unavailable";
+            } else if (kHexFeatures[i].oneShot) {
+                status = "Ready";
+            } else {
+                status = g_hexToggle[i] ? "ON" : "OFF";
+            }
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0);
+            ImGui::TextWrapped("%s", kHexFeatures[i].label);
+            ImGui::TableSetColumnIndex(1);
+            ImGui::TextUnformatted(status);
+            ImGui::TableSetColumnIndex(2);
+            if (details[0]) {
+                ImGui::TextWrapped("%s", details);
+            }
+        }
+        ImGui::EndTable();
+    }
+}
+
 float ClampFloat(float value, float minValue, float maxValue) {
     if (value < minValue) {
         return minValue;
@@ -1384,6 +1427,8 @@ void DrawMenu() {
                 DrawPatchRow("Free Cam Camera", g_freeCamHooksInstalled, "lazy AOB", InterlockedCompareExchange(&g_freeCamCameraHits, 0, 0));
                 ImGui::EndTable();
             }
+            ImGui::Spacing();
+            DrawHexStatusTable();
             ImGui::EndTabItem();
         }
         ImGui::EndTabBar();
