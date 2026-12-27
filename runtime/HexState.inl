@@ -29,21 +29,21 @@ struct HexFeatureInfo {
     bool oneShot;
 };
 constexpr HexFeatureInfo kHexFeatures[kHexFeatureCount] = {
-    {"HexInvulnerability", "Invulnerability (hex)", "Player", false},
-    {"HexInvisibility", "Invisibility (hex)", "Player", false},
+    {"HexInvulnerability", "Invulnerability", "Player", false},
+    {"HexInvisibility", "Invisibility", "Player", false},
     {"HexFastBodiesLoot", "Fast Bodies Loot", "Player", false},
     {"HexFastSteal", "Fast Steal", "Player", false},
     {"HexInfSleepDartDuration", "Infinite Sleep Dart Duration", "Player", false},
     {"HexInfBerserkDuration", "Infinite Berserk Dart Duration", "Player", false},
     {"HexFastBerserk", "Fast Berserk Dart Effect", "Player", false},
-    {"HexInfiniteBreath", "Infinite Breath (hex site)", "Player", false},
-    {"HexNoReload", "No Reload (hex sites)", "Player", false},
+    {"HexInfiniteBreath", "Infinite Breath", "Player", false},
+    {"HexNoReload", "No Reload", "Player", false},
     {"HexFastMovement", "Fast Movement Speed", "Player", false},
     {"HexFreezeEveryone", "Freeze Everyone In Place", "Player", false},
     {"HexHighJump", "High Jump", "Player", false},
     {"HexTeleportToMarker", "Teleport To Custom Marker", "Player", true},
-    {"HexNoclip", "No Clip (hex, WASD/Space/Ctrl)", "Player", false},
-    {"HexStopCountdown", "Stop Countdown Timer (hex site)", "Player", false},
+    {"HexNoclip", "No Clip", "Player", false},
+    {"HexStopCountdown", "Stop Countdown Timer", "Player", false},
     {"HexInfMoney", "Infinite Money", "Items", false},
     {"HexInfBullets", "Infinite Bullets", "Items", false},
     {"HexInfThrowingKnives", "Infinite Throwing Knives", "Items", false},
@@ -74,7 +74,7 @@ constexpr HexFeatureInfo kHexFeatures[kHexFeatureCount] = {
     {"HexInfShipResourcesSale", "Infinite Ship Resources Sale", "Ship", false},
     {"HexInfHuntingGoodsSale", "Infinite Hunting Goods Sale", "Ship", false},
     {"HexLowEnemies", "Low Enemies Health", "NPCs", false},
-    {"HexInfAllies", "Infinite Allies Health (hex)", "NPCs", false},
+    {"HexInfAllies", "Infinite Allies Health", "NPCs", false},
     {"HexLowAnimals", "Low Animals Health", "NPCs", false},
     {"HexSetTimeOfDay", "Set Time Of Day", "World", true},
     {"HexStopTimeOfDay", "Stop Current Time Of Day", "World", false},
@@ -88,8 +88,32 @@ constexpr HexFeatureInfo kHexFeatures[kHexFeatureCount] = {
     {"HexHighOdds", "High Naval Missions Success Odds", "Kenway Fleet", false},
     {"HexInfNavalShipHealth", "Infinite Naval Missions Ships Health", "Kenway Fleet", false},
     {"HexNoTradeReq", "No Naval Missions Trade Requirement", "Kenway Fleet", false},
-    {"HexDesync", "Get Desynchronization (hex)", "Player", true},
+    {"HexDesync", "Desynchronize", "Player", true},
 };
+constexpr const char* HexNativeControl(int feature) {
+    switch (feature) {
+        case kHexInvulnerability: return "Player > God Mode";
+        case kHexInvisibility: return "Player > Stealth Mode";
+        case kHexInfiniteBreath: return "Player > Infinite Breath";
+        case kHexNoReload: return "Player > No Reload";
+        case kHexNoclip: return "Noclip > Enable Noclip";
+        case kHexStopCountdown: return "Game > Freeze Mission Timer";
+        case kHexInfAllies:
+        case kHexInfAllyShips: return "Ship > Ally Godmode";
+        case kHexDesync: return "Player > Desynchronize yourself";
+        default: return nullptr;
+    }
+}
+
+constexpr const char* HexBlockedBy(int feature, bool lockItems = g_lockConsumables,
+                                   bool noCooldown = g_noCannonCooldown) {
+    if (feature >= kHexInfBullets && feature <= kHexInfHarpoons && lockItems)
+        return "Player > Lock Consumables (incl Ship Ammo)";
+    if (feature == kHexFastShipGuns && noCooldown)
+        return "Ship > No Cannon Cooldown";
+    return nullptr;
+}
+
 bool g_hexToggle[kHexFeatureCount]{};
 bool g_hexReady[kHexFeatureCount]{};
 // Adjustable values (hex defaults).

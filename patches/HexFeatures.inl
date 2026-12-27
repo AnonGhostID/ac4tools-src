@@ -138,18 +138,12 @@ static std::uint8_t* HexTrampoline(const std::uint8_t* bytes, std::size_t len) {
 
 // ---- shared state -------------------------------------------------------
 static std::atomic<std::uintptr_t> g_hexPublished{0};
-static volatile LONG g_hexDesyncPending = 0;
-static volatile LONG g_hexPlayerFlag = 0;
 static volatile LONG g_hexTeleportCounter = 0;
-static volatile LONG g_hexNoclipInit = 0;
-static volatile LONG g_hexNoclipCmd = 0;
 static float g_hexSavedXYZ[4]{};
-static float g_hexSavedZ = 0;
 static float g_hexMarkerX = 0, g_hexMarkerY = 0;
 static volatile LONG g_hexTimeSetPending = 0;
 static float g_hexTimeSetValue = 12.0f;
 static std::uint32_t g_hexBerserkDelta = 0;
-static std::uint32_t g_hexCountdownDelta = 0;
 static float g_hexFastNavalValue = 5.0f;
 static std::uint8_t* g_hexRetTrampoline = nullptr;
 static std::uint8_t* g_hexShipGetterTrampoline = nullptr;
@@ -160,15 +154,7 @@ static void __cdecl HexPlayerHook1(HexRegs* r) {
     const std::uintptr_t esi = r->esi;
     const std::uintptr_t a = HexRD32(esi + 0xC);
     if (a) {
-        HexWR8(a + 0x28, HexOn(kHexInvisibility) ? 1 : 0);
-        std::uintptr_t c = HexRD32(a + 0x1C);
-        c = c ? HexRD32(c + 0x70) : 0;
-        c = c ? HexRD32(c + 0x20) : 0;
-        if (c) {
-            HexWR8(c + 0x62, HexOn(kHexInvulnerability) ? 1 : 0);
-            if (HexOn(kHexInvulnerability)) HexWR16(c + 0x5C, HexRD16(c + 0x5E));
-            if (InterlockedExchange(&g_hexDesyncPending, 0)) HexWR8(c + 0xD4, 1);
-        }
+        // Only publish inventory ownership. Native controls own player flags and fall damage.
         std::uintptr_t pub = HexRD32(a + 0x1C);
         pub = pub ? HexRD32(pub + 0x5C) : 0;
         pub = pub ? HexRD32(pub) : 0;
@@ -177,45 +163,6 @@ static void __cdecl HexPlayerHook1(HexRegs* r) {
     }
     r->eax = static_cast<std::uint32_t>(a);
     r->edx = a ? HexRD32(a + 8) : 0;
-}
-static void __cdecl HexPlayerHook2(HexRegs* r) {
-    if (HexOn(kHexInvulnerability) && HexRD8(r->edi + 0x9C) == 1) r->xmm0[0] = r->xmm7[0];
-    HexWRF(r->esp, r->xmm0[0]); // movss [esp], xmm0
-}
-static void __cdecl HexInvulnSeg1(HexRegs* r) {
-    const std::uintptr_t a = HexRD32(r->esi + 0x74);
-    const std::uintptr_t b = a ? HexRD32(a + 8) : 0;
-    g_hexPlayerFlag = (b && HexRD8(b + 0x9C) == 1) ? 1 : 0;
-    r->eax = static_cast<std::uint32_t>(a);
-    r->ecx = a ? HexRD32(a + 0x24) : 0;
-}
-static void __cdecl HexInvulnSeg2(HexRegs* r) {
-    const std::uintptr_t site = 0x18648E0;
-    if (!r->edi) {
-        r->resume = static_cast<std::uint32_t>(
-            site + ((HexOn(kHexInvulnerability) && g_hexPlayerFlag) ? 0x22 : 0x6A));
-        HexSetEflags(r, true);
-        return;
-    }
-    const std::uintptr_t vtable = HexRD32(r->edi);
-    const std::uintptr_t fn = vtable ? HexRD32(vtable + 0x34) : 0;
-    char al = 0;
-    if (fn && SafeMemoryRange(reinterpret_cast<void*>(fn), 1, false)) {
-        using VFn = char(__fastcall*)(void*, void*, std::uint32_t);
-        al = reinterpret_cast<VFn>(fn)(reinterpret_cast<void*>(r->edi), nullptr,
-                                       HexRD32(r->ebx + 8));
-    }
-    r->eax = (r->eax & ~0xFFu) | static_cast<std::uint8_t>(al);
-    const bool skip = (HexOn(kHexInvulnerability) && g_hexPlayerFlag) || al == 0;
-    r->resume = static_cast<std::uint32_t>(site + (skip ? 0x6A : 21));
-    HexSetEflags(r, al == 0);
-}
-static void __cdecl HexInvisCave(HexRegs* r) {
-    if (HexOn(kHexInvisibility)) {
-        using Fn = void(__cdecl*)(int, std::uintptr_t);
-        reinterpret_cast<Fn>(0x1398900)(1, r->ebx);
-    }
-    r->edi = HexRD32(r->ebx + 0x8E0);
 }
 static void __cdecl HexRowboat(HexRegs* r) {
     r->xmm0[0] = HexRDF(r->edx + 0x88);
@@ -255,31 +202,12 @@ static void __cdecl HexBerserkDuration(HexRegs* r) {
     r->ecx = HexRD32(eax);
     r->eax = HexRD32(eax + 4);
 }
-static void __cdecl HexCountdown(HexRegs* r) {
-    if (HexOn(kHexStopCountdown)) {
-        std::uintptr_t t = HexRD32(r->ecx + 0x2C);
-        t = t ? HexRD32(t) : 0;
-        if (t) {
-            if (!g_hexCountdownDelta) g_hexCountdownDelta = HexRD32(r->ecx + 0x18) - static_cast<std::uint32_t>(t);
-            HexWR32(r->ecx + 0x18, static_cast<std::uint32_t>(t) + g_hexCountdownDelta);
-        }
-    } else {
-        g_hexCountdownDelta = 0;
-    }
-    HexSetEflags(r, HexRD8(r->ecx + 0x28) == 0);
-}
 static void __cdecl HexNpcHealth(HexRegs* r) {
     std::uint16_t ax = static_cast<std::uint16_t>(r->eax);
     if (ax && ax != 0xFFFF && HexRD16(r->esi + 8) == 4 && HexRD16(r->esi + 0x1C) == 7) {
         const std::uintptr_t name = HexNpcName(r->esi);
         if (HexOn(kHexLowEnemies) && HexIsEnemyName(name, false)) {
             ax = 0;
-        } else if (HexOn(kHexInfAllies) &&
-                   (HexNameStarts(name, "Maro") || HexNameStarts(name, "Assassin_G"))) {
-            ax = HexRD16(r->esi + 0x5E);
-        } else if (HexOn(kHexInfAllies) && HexNameStarts(name, "Slav")) {
-            HexWR16(r->esi + 0x5E, 0x24);
-            ax = 0x24;
         } else if (HexOn(kHexLowAnimals) && HexNameStarts(name, "Anim")) {
             ax = 0;
         } else if (HexOn(kHexLowAnimals) && !HexRD32(HexRD32(r->esi + 0x20) + 0xA4) &&
@@ -295,13 +223,9 @@ static void __cdecl HexNpcHealth(HexRegs* r) {
 static void __cdecl HexShipSetter(HexRegs* r) {
     const std::uintptr_t name = HexShipName(r->esi);
     if (HexNameStarts(name, "Player")) {
-        if (HexOn(kHexInvulnerability)) { /* ship god is g_enabled below */ }
         if (g_enabled && r->edx == 0) r->xmm0[0] = 100000.0f; // existing Ship Godmode semantics
     } else if (HexOn(kHexLowEnemyShips) && HexIsEnemyName(name, true)) {
         if (HexRDF(r->esi + 0xD0) >= 10.0f) r->xmm0[0] = 10.0f;
-    } else if (HexOn(kHexInfAllyShips) &&
-               (HexNameStarts(name, "Assassin_G") || HexNameStarts(name, "DLC_NM_07"))) {
-        r->xmm0[0] = HexRDF(r->esi + 0xB4);
     }
     HexWRF(r->esi + 0xD0, r->xmm0[0]);
 }
@@ -417,33 +341,14 @@ static void __cdecl HexCoordinates(HexRegs* r) {
     // Stolen: movaps [eax+0x30], xmm0 ; call 0x512FD0 (replayed by resume).
     const std::uint8_t marker = HexRD8(r->eax + 0x8C);
     const bool player = marker == 1 || marker == 0x21;
-    if (player && HexOn(kHexNoclip)) {
-        if (!g_hexNoclipInit) { g_hexSavedZ = r->xmm0[2]; g_hexNoclipInit = 1; }
-        const LONG cmd = InterlockedExchange(&g_hexNoclipCmd, 0);
-        switch (cmd) {
-            case 1: r->xmm0[0] += 0.1f; break;
-            case 2: r->xmm0[0] -= 0.1f; break;
-            case 3: r->xmm0[1] += 0.1f; break;
-            case 4: r->xmm0[1] -= 0.1f; break;
-            case 5: g_hexSavedZ += 0.1f; break;
-            case 6: g_hexSavedZ -= 0.1f; break;
-            default: break;
-        }
-        r->xmm0[2] = g_hexSavedZ;
+    if (player && g_hexTeleportCounter > 0 && (g_hexMarkerX != 0 || g_hexMarkerY != 0)) {
+        r->xmm0[0] = g_hexMarkerX;
+        r->xmm0[1] = g_hexMarkerY;
+        r->xmm0[2] = g_hexTeleportHeight;
         memcpy(g_hexSavedXYZ, r->xmm0, sizeof(g_hexSavedXYZ));
-    } else {
-        if (!HexOn(kHexNoclip)) g_hexNoclipInit = 0;
-        if (player && g_hexTeleportCounter > 0 &&
-            (g_hexMarkerX != 0 || g_hexMarkerY != 0)) {
-            r->xmm0[0] = g_hexMarkerX;
-            r->xmm0[1] = g_hexMarkerY;
-            r->xmm0[2] = g_hexTeleportHeight;
-            g_hexSavedZ = g_hexTeleportHeight;
-            memcpy(g_hexSavedXYZ, r->xmm0, sizeof(g_hexSavedXYZ));
-            InterlockedDecrement(&g_hexTeleportCounter);
-        } else if (g_hexTeleportCounter < 0) {
-            InterlockedExchange(&g_hexTeleportCounter, 0);
-        }
+        InterlockedDecrement(&g_hexTeleportCounter);
+    } else if (g_hexTeleportCounter < 0) {
+        InterlockedExchange(&g_hexTeleportCounter, 0);
     }
     // movaps [eax+0x30], xmm0 (safe write of the vector)
     for (int i = 0; i < 4; ++i) HexWRF(r->eax + 0x30 + i * 4, r->xmm0[i]);
@@ -451,7 +356,7 @@ static void __cdecl HexCoordinates(HexRegs* r) {
 static void __cdecl HexCoordinates2(HexRegs* r) {
     const std::uintptr_t entity = HexRD32(r->edi + 8);
     const std::uint8_t marker = entity ? HexRD8(entity + 0x9C) : 0;
-    const bool sync = (HexOn(kHexNoclip) || g_hexTeleportCounter == 1) &&
+    const bool sync = g_hexTeleportCounter == 1 &&
                       (marker == 1 || marker == 0x21) &&
                       (g_hexSavedXYZ[0] != 0 || g_hexSavedXYZ[1] != 0);
     if (sync) {
@@ -561,8 +466,9 @@ static void __cdecl HexFullSync7(HexRegs* r) {
 // ---- byte-patch features ------------------------------------------------
 struct HexByteSite {
     std::uintptr_t address;
-    std::uint8_t original[8];
-    std::uint8_t enabled[8];
+    // Up to eight patch bytes plus the string literal's terminator.
+    std::uint8_t original[9];
+    std::uint8_t enabled[9];
     std::uint8_t length;
 };
 struct HexByteFeature {
@@ -580,11 +486,6 @@ static const HexByteSite kHexSleepDurSites[] = {
     HEXSITE(0x1C9337F, "\xF3\x0F\x5C\xC2", "\x90\x90\x90\x90")};
 static const HexByteSite kHexFastBerserkSites[] = {
     HEXSITE(0x19BD639, "\x0F\x82\xB7\x00\x00\x00", "\xEB\x0F\x90\x90\x90\x90")};
-static const HexByteSite kHexBreathSites[] = {
-    HEXSITE(0x106D7C9, "\xF3\x0F\x5C\xC1", "\x90\x90\x90\x90")};
-static const HexByteSite kHexNoReloadSites[] = {
-    HEXSITE(0x16B8AFF, "\x2B\xCA", "\x90\x90"),
-    HEXSITE(0x169F94A, "\xC2\x04", "\x90\x90")};
 static const HexByteSite kHexSwivelSites[] = {
     HEXSITE(0x1333DE0, "\x4F", "\x90")};
 static const HexByteSite kHexFastShipGunsSites[] = {
@@ -592,9 +493,6 @@ static const HexByteSite kHexFastShipGunsSites[] = {
     HEXSITE(0x15E214D, "\xF3\x0F\x10\x42\x48", "\x0F\x57\xC0\x90\x90")};
 static const HexByteSite kHexRowboatSites[] = {
     HEXSITE(0x1641CEE, "\xF3\x0F\x5C\xC2", "\x90\x90\x90\x90")};
-static const HexByteSite kHexInvisSites[] = {
-    HEXSITE(0x1398903, "\x8B\x45\x0C", "\xEB\x15\x90"),
-    HEXSITE(0x15DB0D0, "\x75\x09", "\x90\x90")};
 static const HexByteSite kHexFreeCraftSites[] = {
     HEXSITE(0x15228D0, "\x8B\x45\xD8", "\x31\xC0\x90"),
     // Hex writes EB over AND's first byte (disp from other-build byte);
@@ -616,12 +514,9 @@ static const HexByteFeature kHexByteFeatures[] = {
     {kHexFastSteal, kHexFastStealSites, 1},
     {kHexInfSleepDartDuration, kHexSleepDurSites, 2},
     {kHexFastBerserk, kHexFastBerserkSites, 1},
-    {kHexInfiniteBreath, kHexBreathSites, 1},
-    {kHexNoReload, kHexNoReloadSites, 2},
     {kHexInfSwivelAmmo, kHexSwivelSites, 1},
     {kHexFastShipGuns, kHexFastShipGunsSites, 2},
     {kHexInfRowboat, kHexRowboatSites, 1},
-    {kHexInvisibility, kHexInvisSites, 2},
     {kHexFreeCraft, kHexFreeCraftSites, 5},
     {kHexInfNavalShipHealth, kHexNavalHealthSites, 1},
     {kHexNoTradeReq, kHexNoTradeSites, 5},
@@ -656,6 +551,24 @@ static void ApplyHexBytePatches() {
     }
 }
 
+void AfterNoCannonCooldownToggle() {
+    if (g_noCannonCooldown && g_hexToggle[kHexFastShipGuns]) {
+        g_hexToggle[kHexFastShipGuns] = false;
+        ApplyHexBytePatches();
+    }
+    // A failed restore can leave a live Hex patch even after its flag cleared.
+    if (g_supportedBuild && g_noCannonCooldown) {
+        for (const auto& site : kHexFastShipGunsSites) {
+            if (BytesMatch(reinterpret_cast<void*>(site.address), site.enabled, site.length)) {
+                g_noCannonCooldown = false;
+                LogWarn("No Cannon Cooldown blocked: Fast Ship Guns Reload is still patched.");
+                return;
+            }
+        }
+    }
+    ApplyNoCannonCooldownPatch();
+}
+
 // ---- hook groups (lazy install) -----------------------------------------
 struct HexHookSite {
     std::uintptr_t address;
@@ -668,15 +581,6 @@ struct HexHookSite {
     {addr, orig, static_cast<std::uint8_t>(sizeof(orig) - 1), handler, label}
 static const HexHookSite kHexPlayerHooks[] = {
     HEXHOOK(0x1AD687F, "\x8B\x46\x0C\x8B\x50\x08", HexPlayerHook1, "hex player"),
-    HEXHOOK(0x1DA39AC, "\xF3\x0F\x11\x04\x24", HexPlayerHook2, "hex player fall"),
-};
-static const HexHookSite kHexInvulnHooks[] = {
-    HEXHOOK(0x18644EF, "\x8B\x46\x74\x8B\x48\x24", HexInvulnSeg1, "hex invulnerability 1"),
-    HEXHOOK(0x18648E0, "\x85\xFF\x74\x66\x8B\x17\x8B\x43\x08\x8B\x52\x34\x50\x8B\xCF\xFF\xD2\x84\xC0\x74\x55",
-            HexInvulnSeg2, "hex invulnerability 2"),
-};
-static const HexHookSite kHexInvisHooks[] = {
-    HEXHOOK(0x1247238, "\x8B\xBB\xE0\x08\x00\x00", HexInvisCave, "hex invisibility"),
 };
 static const HexHookSite kHexRowboatHooks[] = {
     HEXHOOK(0x16548CB, "\xF3\x0F\x10\x82\x88\x00\x00\x00", HexRowboat, "hex rowboat"),
@@ -690,9 +594,6 @@ static const HexHookSite kHexUnlockCheatsHooks[] = {
 };
 static const HexHookSite kHexBerserkDurHooks[] = {
     HEXHOOK(0x19BD631, "\x8B\x08\x8B\x40\x04", HexBerserkDuration, "hex berserk duration"),
-};
-static const HexHookSite kHexCountdownHooks[] = {
-    HEXHOOK(0x1BFFC83, "\x80\x79\x28\x00\x74\x13", HexCountdown, "hex countdown timer"),
 };
 static const HexHookSite kHexNpcHooks[] = {
     HEXHOOK(0x19FB4D6, "\x66\x89\x46\x5C\x85\xC0", HexNpcHealth, "hex NPC health"),
@@ -744,14 +645,11 @@ struct HexHookGroup {
     bool installed;
     bool failed;
 };
-static HexHookGroup g_hexPlayerGroup{kHexPlayerHooks, 2, false, false};
-static HexHookGroup g_hexInvulnGroup{kHexInvulnHooks, 2, false, false};
-static HexHookGroup g_hexInvisGroup{kHexInvisHooks, 1, false, false};
+static HexHookGroup g_hexPlayerGroup{kHexPlayerHooks, 1, false, false};
 static HexHookGroup g_hexRowboatGroup{kHexRowboatHooks, 1, false, false};
 static HexHookGroup g_hexSaleGroup{kHexSaleHooks, 2, false, false};
 static HexHookGroup g_hexUnlockCheatsGroup{kHexUnlockCheatsHooks, 1, false, false};
 static HexHookGroup g_hexBerserkDurGroup{kHexBerserkDurHooks, 1, false, false};
-static HexHookGroup g_hexCountdownGroup{kHexCountdownHooks, 1, false, false};
 static HexHookGroup g_hexNpcGroup{kHexNpcHooks, 1, false, false};
 static HexHookGroup g_hexItemsGroup{kHexItemsHooks, 2, false, false};
 static HexHookGroup g_hexResourcesGroup{kHexResourcesHooks, 1, false, false};
@@ -848,18 +746,15 @@ static void ProbeHexFeatures() {
         if (!g_hexReady[feature])
             LogWarnf("%s unavailable: site bytes do not match.", kHexFeatures[feature].label);
     };
-    ready(kHexInvulnerability, g_hexInvulnGroup);
     ready(kHexInfBerserkDuration, g_hexBerserkDurGroup);
-    ready(kHexStopCountdown, g_hexCountdownGroup);
     ready(kHexLowEnemies, g_hexNpcGroup);
-    g_hexReady[kHexInfAllies] = g_hexReady[kHexLowAnimals] = g_hexReady[kHexLowEnemies];
+    g_hexReady[kHexLowAnimals] = g_hexReady[kHexLowEnemies];
     ready(kHexNoNotoriety, g_hexNotorietyGroup);
     g_hexReady[kHexMaxNotoriety] = g_hexReady[kHexNoNotoriety];
     ready(kHexFastMovement, g_hexMovementGroup);
     g_hexReady[kHexFreezeEveryone] = g_hexReady[kHexFastMovement];
     ready(kHexHighJump, g_hexJumpGroup);
     ready(kHexTeleport, g_hexCoordinateGroup);
-    g_hexReady[kHexNoclip] = g_hexReady[kHexTeleport];
     ready(kHexFullSync, g_hexFullSyncGroup);
     ready(kHexUnlockCheats, g_hexUnlockCheatsGroup);
     ready(kHexInfFleetResources, g_hexFleetGroup);
@@ -871,39 +766,33 @@ static void ProbeHexFeatures() {
     for (int f = kHexInfMetal; f <= kHexInfCrew; ++f) g_hexReady[f] = resources;
     const bool sale = HexGroupSitesMatch(g_hexSaleGroup);
     g_hexReady[kHexInfShipSale] = g_hexReady[kHexInfHuntingSale] = sale;
-    // Invisibility/rowboat also need their cave sites.
-    g_hexReady[kHexInvisibility] = g_hexReady[kHexInvisibility] && HexGroupSitesMatch(g_hexInvisGroup) &&
-                                   HexGroupSitesMatch(g_hexPlayerGroup);
     g_hexReady[kHexInfRowboat] = g_hexReady[kHexInfRowboat] && HexGroupSitesMatch(g_hexRowboatGroup);
     const bool time = HexGroupSitesMatch(g_hexTimeGroup);
     g_hexReady[kHexTimeSet] = g_hexReady[kHexTimeStop] = time;
     g_hexReady[kHexTimePlus] = g_hexReady[kHexTimeMinus] = time;
-    g_hexReady[kHexDesync] = HexGroupSitesMatch(g_hexPlayerGroup);
     g_hexReady[kHexHighOdds] = ProbeHexHighOdds();
     if (!g_hexReady[kHexHighOdds])
         LogWarn("High Naval Missions Success Odds unavailable: AOB not found on this build (fallback-build pattern).");
     int readyCount = 0;
-    for (int i = 0; i < kHexFeatureCount; ++i) readyCount += g_hexReady[i] ? 1 : 0;
-    Logf("Hex features probed: %d/%d available on this exe.", readyCount, kHexFeatureCount);
+    int nativeCount = 0;
+    for (int i = 0; i < kHexFeatureCount; ++i) {
+        if (HexNativeControl(i)) ++nativeCount;
+        else if (g_hexReady[i]) ++readyCount;
+    }
+    Logf("Hex: %d available, %d unavailable, %d handled by AC4Tools.",
+         readyCount, kHexFeatureCount - nativeCount - readyCount, nativeCount);
 }
 static bool HexEnsureGroupForFeature(int feature) {
     switch (feature) {
-        case kHexInvulnerability:
-            return InstallHexGroup(g_hexPlayerGroup) && InstallHexGroup(g_hexInvulnGroup);
-        case kHexInvisibility:
-            return InstallHexGroup(g_hexPlayerGroup) && InstallHexGroup(g_hexInvisGroup);
-        case kHexDesync:
-            return InstallHexGroup(g_hexPlayerGroup);
         case kHexInfBerserkDuration: return InstallHexGroup(g_hexBerserkDurGroup);
-        case kHexStopCountdown: return InstallHexGroup(g_hexCountdownGroup);
-        case kHexLowEnemies: case kHexInfAllies: case kHexLowAnimals:
+        case kHexLowEnemies: case kHexLowAnimals:
             return InstallHexGroup(g_hexNpcGroup);
         case kHexNoNotoriety: case kHexMaxNotoriety:
             return InstallHexGroup(g_hexNotorietyGroup);
         case kHexFastMovement: case kHexFreezeEveryone:
             return InstallHexGroup(g_hexMovementGroup);
         case kHexHighJump: return InstallHexGroup(g_hexJumpGroup);
-        case kHexTeleport: case kHexNoclip:
+        case kHexTeleport:
             return InstallHexGroup(g_hexCoordinateGroup);
         case kHexFullSync: return InstallHexGroup(g_hexFullSyncGroup);
         case kHexUnlockCheats: return InstallHexGroup(g_hexUnlockCheatsGroup);
@@ -924,6 +813,10 @@ static bool HexEnsureGroupForFeature(int feature) {
 }
 static void HexAfterToggle(int feature) {
     if (feature < 0 || feature >= kHexFeatureCount) return;
+    if (HexNativeControl(feature) || HexBlockedBy(feature)) {
+        g_hexToggle[feature] = false;
+        return;
+    }
     if (kHexFeatures[feature].oneShot) {
         if (!g_hexReady[feature] || !HexEnsureGroupForFeature(feature)) {
             LogWarnf("%s unavailable.", kHexFeatures[feature].label);
@@ -933,10 +826,6 @@ static void HexAfterToggle(int feature) {
             case kHexTeleport:
                 InterlockedExchange(&g_hexTeleportCounter, 0x7F);
                 Log("Teleport to custom marker armed.");
-                break;
-            case kHexDesync:
-                InterlockedExchange(&g_hexDesyncPending, 1);
-                Log("Get desynchronization armed.");
                 break;
             case kHexTimeSet:
                 g_hexTimeSetValue = g_hexTimeOfDay;
@@ -968,21 +857,8 @@ static void HexAfterToggle(int feature) {
     ApplyHexBytePatches();
     Logf("%s toggled %s.", kHexFeatures[feature].label, g_hexToggle[feature] ? "ON" : "OFF");
 }
-static void PollHexNoclipKeys() {
-    if (!HexOn(kHexNoclip) || g_menuOpen) return;
-    struct KeyCmd { int vk; LONG cmd; };
-    static const KeyCmd keys[] = {{'W', 1}, {'S', 2}, {'A', 3}, {'D', 4},
-                                  {VK_SPACE, 5}, {VK_LCONTROL, 6}};
-    for (const auto& key : keys) {
-        if (GetAsyncKeyState(key.vk) & 0x8000) {
-            InterlockedExchange(&g_hexNoclipCmd, key.cmd);
-            return;
-        }
-    }
-}
 static void ClearHexToggles() {
     for (int i = 0; i < kHexFeatureCount; ++i) g_hexToggle[i] = false;
     InterlockedExchange(&g_hexTeleportCounter, 0);
-    InterlockedExchange(&g_hexDesyncPending, 0);
     InterlockedExchange(&g_hexTimeSetPending, 0);
 }

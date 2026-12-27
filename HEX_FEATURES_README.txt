@@ -2,8 +2,18 @@ AC4Tools + hex features (UNTESTED in-game — static verification only)
 =====================================================================
 Install: copy dinput8.dll and the scripts folder into the AC4 Black Flag
 game folder (next to AC4BFSP.exe). Menu key: B. New "Hex" tab contains
-60 ported hex +64 trainer features, all hotkey-bindable in the Hotkeys
-tab / AC4Tools.ini.
+60 entries. Nine point to existing AC4Tools controls rather than installing
+second copies. Set their hotkeys on the native actions; old Hex bindings
+for these rows are ignored.
+
+Hex tab status:
+- Use: follow the displayed tab and control. Player > God Mode is called
+  Player Godmode in Hotkeys. Ship > Ally Godmode covers allies and ships.
+- Blocked: turn off Player > Lock Consumables to choose individual locks
+  from Bullets through Harpoons, or Ship > No Cannon Cooldown to use Fast
+  Ship Guns Reload. Native options turn off the corresponding Hex locks.
+  They stay off until selected again. Money and swivel ammo are separate.
+- Unavailable: the feature did not pass this build's compatibility checks.
 
 Changes vs stock AC4Tools v1.08:
 - SHA256 build gate relaxed to exe name + image base 0x400000; every
@@ -13,18 +23,15 @@ Changes vs stock AC4Tools v1.08:
 - Ship godmode hook replaced by hex Ships handler (player/enemy/ally
   ship health + ship invisibility). Lock Consumables site now handled
   by hex Items handler (per-type infinite items + infinite money).
-- Added: hex invulnerability/invisibility, fast loot/steal, dart
-  durations, fast berserk, hex breath/no-reload sites, fast movement,
-  freeze everyone, high jump, teleport to marker, hex noclip
-  (WASD/Space/LCtrl), countdown timer site, infinite money + 12 item
+- Added: fast loot/steal, dart durations, fast berserk, fast movement,
+  freeze everyone, high jump, teleport to marker, infinite money + 12 item
   types + swivel ammo, infinite metal/wood/sugar/cloth/rum/crew,
-  ship invisibility, low enemy ships, infinite ally ships, fast ship
+  ship invisibility, low enemy ships, fast ship
   guns, infinite rowboat, no/max ship notoriety, infinite ship
-  resources/hunting goods sale, low enemies, infinite allies (hex),
+  resources/hunting goods sale, low enemies,
   low animals, set/stop/+1h/-1h time of day, full memory sync, free
   craft, unlock in-game cheats, infinite Kenway fleet resources,
-  fast naval missions, infinite naval ship health, no trade
-  requirement, hex desync.
+  fast naval missions, infinite naval ship health, no trade requirement.
 - High Naval Missions Success Odds: AOB pattern is for the other game
   build and does not match this exe; feature shows unavailable and
   will only activate if the pattern is present.

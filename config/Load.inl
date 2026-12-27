@@ -93,6 +93,10 @@ void LoadConfig() {
     g_menuGamepadHotkey = IsBindableGamepadButton(button) ? button : 0;
 
     for (int i = 0; i < kActionCount; ++i) {
+        if (HexNativeControl(i - kFirstHexAction)) {
+            g_actions[i].hotkey = g_actions[i].gamepadHotkey = 0;
+            continue;
+        }
         GetPrivateProfileStringA("Hotkeys", g_actions[i].id, "0", keyValue, sizeof(keyValue), ownPath);
         vk = atoi(keyValue);
         g_actions[i].hotkey = IsBindableHotkey(vk) && vk != g_menuHotkey ? vk : 0;

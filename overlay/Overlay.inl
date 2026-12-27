@@ -340,7 +340,9 @@ void DrawHotkeysTab() {
 
         for (int i = 0; i < kActionCount; ++i) {
             ToggleAction& action = g_actions[i];
-            const bool available = action.ready && *action.ready;
+            const int feature = i - kFirstHexAction;
+            if (HexNativeControl(feature)) continue; // Bind the native action instead.
+            const bool available = ActionAvailable(i);
             ImGui::TableNextRow();
 
             ImGui::TableSetColumnIndex(0);
@@ -351,7 +353,10 @@ void DrawHotkeysTab() {
             }
 
             ImGui::TableSetColumnIndex(1);
-            if (!available) {
+            if (const char* blocker = HexBlockedBy(feature)) {
+                ImGui::TextDisabled("Blocked");
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Turn off %s first.", blocker);
+            } else if (!available) {
                 ImGui::TextDisabled("Unavailable");
             } else if (!action.value) {
                 ImGui::TextUnformatted("Action");
@@ -614,10 +619,12 @@ void DrawMenu() {
                 bool value = g_noCannonCooldown;
                 if (ImGui::Checkbox("No Cannon Cooldown", &value)) {
                     g_noCannonCooldown = value;
-                    ApplyNoCannonCooldownPatch();
+                    AfterNoCannonCooldownToggle();
                     Log(g_noCannonCooldown ? "No Cannon Cooldown toggled ON from ImGui." :
                                               "No Cannon Cooldown toggled OFF from ImGui.");
                 }
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("Enabling this turns off Hex > Fast Ship Guns Reload.");
             }
             if (!g_allyGodmodePatchReady) {
                 ImGui::TextDisabled("Ally Godmode unavailable: hook was not installed.");
@@ -724,7 +731,8 @@ void DrawMenu() {
                 if (ImGui::IsItemHovered()) {
                     ImGui::SetTooltip(
                         "Prevents the shared consumable decrement from lowering values while enabled.\n"
-                        "Installs its hook only when enabled. Best used after your save is fully loaded.");
+                        "Turns off the 12 individual Hex item locks, not money or swivel ammo.\n"
+                        "Enable after your save is fully loaded.");
                 }
                 if (g_lockConsumablesInstallFailed) {
                     ImGui::TextDisabled("Lock Consumables unavailable: hook install failed.");
@@ -1175,16 +1183,33 @@ void DrawMenu() {
         }
         ImGui::EndDisabled();
         if (ImGui::BeginTabItem("Hex")) {
-            ImGui::TextWrapped("Hex +64 trainer features. Hooks install on first enable; "
-                               "unavailable items failed their site byte check on this exe.");
+            ImGui::TextWrapped("Use the listed AC4Tools tab and control for duplicates. "
+                               "Set hotkeys on the original action. Turning off a blocker does not restore previous selections.");
             const char* currentGroup = nullptr;
             for (int i = 0; i < kHexFeatureCount; ++i) {
                 if (!currentGroup || strcmp(currentGroup, kHexFeatures[i].group) != 0) {
                     currentGroup = kHexFeatures[i].group;
                     ImGui::SeparatorText(currentGroup);
                 }
-                if (!g_hexReady[i]) {
-                    ImGui::TextDisabled("%s unavailable", kHexFeatures[i].label);
+                if (const char* native = HexNativeControl(i)) {
+                    ImGui::PushTextWrapPos(0.0f);
+                    ImGui::TextDisabled("%s - Use %s", kHexFeatures[i].label, native);
+                    ImGui::PopTextWrapPos();
+                    continue;
+                }
+                if (i == kHexInfBullets) {
+                    ImGui::TextWrapped("The next 12 locks prevent item counts from decreasing. They do not refill items.");
+                    if (const char* blocker = HexBlockedBy(i))
+                        ImGui::TextWrapped("Turn off %s to choose individual locks.", blocker);
+                }
+                if (i == kHexInfSwivelAmmo)
+                    ImGui::TextWrapped("Swivel ammo uses a separate lock.");
+                if (const char* blocker = HexBlockedBy(i)) {
+                    ImGui::TextDisabled("%s - Blocked", kHexFeatures[i].label);
+                    if (i == kHexFastShipGuns) ImGui::TextWrapped("Turn off %s first.", blocker);
+                } else if (!g_hexReady[i]) {
+                    ImGui::TextDisabled("%s - Unavailable on this build", kHexFeatures[i].label);
+                    continue;
                 } else if (kHexFeatures[i].oneShot) {
                     if (ImGui::Button(kHexFeatures[i].label)) HexAfterToggle(i);
                 } else {

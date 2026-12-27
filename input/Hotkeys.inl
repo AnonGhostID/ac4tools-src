@@ -292,7 +292,7 @@ void ToggleActionFromHotkey(int actionIndex) {
         return;
     }
     ToggleAction& action = g_actions[actionIndex];
-    if (!action.ready || !*action.ready) {
+    if (!ActionAvailable(actionIndex)) {
         return;
     }
     if (!action.value) {
@@ -317,7 +317,7 @@ void TriggerActionFromGamepadHotkey(int actionIndex) {
         return;
     }
     ToggleAction& action = g_actions[actionIndex];
-    if (!action.ready || !*action.ready) {
+    if (!ActionAvailable(actionIndex)) {
         return;
     }
     if (!action.value) {

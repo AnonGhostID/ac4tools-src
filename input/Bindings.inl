@@ -25,6 +25,7 @@ void AfterLockConsumablesToggle() {
         g_lockConsumables = false;
         return;
     }
+    for (int f = kHexInfBullets; f <= kHexInfHarpoons; ++f) g_hexToggle[f] = false;
 }
 
 void AfterFreeCamToggle() {
@@ -39,9 +40,7 @@ void AfterFreeCamToggle() {
     }
 }
 
-void AfterNoCannonCooldownToggle() {
-    ApplyNoCannonCooldownPatch();
-}
+void AfterNoCannonCooldownToggle();
 
 void AfterStealthModeToggle() {
     ApplyStealthModePatch();
@@ -211,6 +210,14 @@ ToggleAction g_actions[] = {
 };
 
 constexpr int kActionCount = sizeof(g_actions) / sizeof(g_actions[0]);
+// The last block of actions follows HexFeature order, including redirected rows.
+constexpr int kFirstHexAction = kActionCount - kHexFeatureCount;
+
+bool ActionAvailable(int index) {
+    const ToggleAction& action = g_actions[index];
+    const int feature = index - kFirstHexAction;
+    return action.ready && *action.ready && !HexNativeControl(feature) && !HexBlockedBy(feature);
+}
 
 struct FreeCamControlBinding {
     const char* id;

@@ -70,7 +70,7 @@ DWORD WINAPI MainThread(void*) {
         UpdateTimeScaleInterval();
         ApplyNoCannonCooldownPatch(); ApplyStealthModePatch();
         ApplyEagleVisionSprintPatch(); ApplyKillCiviliansNoDesyncPatch();
-        ApplyHexBytePatches(); PollHexNoclipKeys();
+        ApplyHexBytePatches();
         MaintainUnlocks(); PublishCaveState();
     }
     ShutdownRuntime();

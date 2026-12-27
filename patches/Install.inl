@@ -1198,8 +1198,7 @@ bool InstallMissionTimer2Patch() {
 bool InstallPatches() {
     if (!g_supportedBuild || g_stopping.load()) return false;
     g_shipPatchReady = InstallHexShipHooks();
-    g_hexReady[kHexShipInvisibility] = g_hexReady[kHexLowEnemyShips] =
-        g_hexReady[kHexInfAllyShips] = g_shipPatchReady;
+    g_hexReady[kHexShipInvisibility] = g_hexReady[kHexLowEnemyShips] = g_shipPatchReady;
     g_noCannonCooldownPatchReady = InstallNoCannonCooldownPatch();
     g_allyGodmodePatchReady = InstallAllyGodmodePatch();
     g_timeScalePatchReady = InstallTimeIntervalPatch();

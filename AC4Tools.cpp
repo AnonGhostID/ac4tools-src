@@ -78,7 +78,6 @@ void ApplyEagleVisionSprintPatch();
 void ApplyKillCiviliansNoDesyncPatch();
 void HexAfterToggle(int feature);
 void ApplyHexBytePatches();
-void PollHexNoclipKeys();
 void ClearHexToggles();
 void ProbeHexFeatures();
 bool InstallHexShipHooks();

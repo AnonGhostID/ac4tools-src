@@ -78,7 +78,11 @@ bool TestConfigFile() {
     CHECK(WritePrivateProfileStringA("Game", "TimeScale", "nan", path));
     CHECK(WritePrivateProfileStringA("Game", "FreeCamSpeed", "1e999", path));
     CHECK(WritePrivateProfileStringA("Noclip", "BoostSpeed", "5junk", path));
+    CHECK(WritePrivateProfileStringA("Hotkeys", "HexNoReload", "88", path));
+    CHECK(WritePrivateProfileStringA("Hotkeys", "HexNoReloadGamepad", "1", path));
     LoadConfig();
+    CHECK(!g_actions[kFirstHexAction + kHexNoReload].hotkey);
+    CHECK(!g_actions[kFirstHexAction + kHexNoReload].gamepadHotkey);
     CHECK(g_menuSize.x == 680 && g_menuPos.y == 40);
     CHECK(g_timeScale == 0.01f && g_freeCamSpeed == 1 && g_noclipBoostSpeed == 5);
     CHECK(DeleteFileA(path));
@@ -175,6 +179,37 @@ bool TestHookLifecycle() {
     return true;
 }
 
+bool TestHexPriority() {
+    for (int feature : {kHexInvulnerability, kHexInvisibility, kHexInfiniteBreath,
+                        kHexNoReload, kHexNoclip, kHexStopCountdown, kHexInfAllies,
+                        kHexInfAllyShips, kHexDesync}) {
+        CHECK(HexNativeControl(feature));
+        CHECK(!g_hexReady[feature]);
+    }
+    g_hexToggle[kHexInfBullets] = g_hexToggle[kHexInfHarpoons] = true;
+    g_hexToggle[kHexInfMoney] = g_hexToggle[kHexInfSwivelAmmo] = true;
+    g_lockConsumablesPatchReady = g_lockConsumables = true;
+    AfterLockConsumablesToggle();
+    CHECK(!g_hexToggle[kHexInfBullets] && !g_hexToggle[kHexInfHarpoons]);
+    CHECK(g_hexToggle[kHexInfMoney] && g_hexToggle[kHexInfSwivelAmmo]);
+    g_hexReady[kHexInfBullets] = true;
+    ToggleActionFromHotkey(kFirstHexAction + kHexInfBullets);
+    CHECK(!g_hexToggle[kHexInfBullets]);
+    TriggerActionFromGamepadHotkey(kFirstHexAction + kHexInfBullets);
+    CHECK(!g_hexToggle[kHexInfBullets]);
+    g_lockConsumablesPatchReady = g_lockConsumables = false;
+    AfterLockConsumablesToggle();
+    CHECK(!g_hexToggle[kHexInfBullets] && !HexBlockedBy(kHexInfBullets));
+    g_hexReady[kHexInfBullets] = false;
+    g_hexToggle[kHexFastShipGuns] = true;
+    g_noCannonCooldown = true;
+    AfterNoCannonCooldownToggle();
+    CHECK(!g_hexToggle[kHexFastShipGuns] && HexBlockedBy(kHexFastShipGuns));
+    g_noCannonCooldown = false;
+    ClearHexToggles();
+    return true;
+}
+
 bool TestPresentSlots() {
     PresentSlots slots;
     void* original = reinterpret_cast<void*>(&TestTarget);
@@ -214,7 +249,7 @@ bool TestCaveStateAndShutdown() {
 
 int main() {
     if (!TestBuildGate() || !TestNumbers() || !TestConfigFile() || !TestPatternScanner() || !TestPatchWriter() ||
-        !TestHookLifecycle() || !TestPresentSlots() || !TestCaveStateAndShutdown()) return 1;
+        !TestHookLifecycle() || !TestHexPriority() || !TestPresentSlots() || !TestCaveStateAndShutdown()) return 1;
     puts("PASS: unsupported-build gates, numeric parsing, patch ownership/quiescence, hooks, shutdown.");
     return 0;
 }
